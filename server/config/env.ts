@@ -33,6 +33,8 @@ const schema = z
      */
     AWS_REGION: optionalString,
     AWS_S3_BUCKET: optionalString,
+    /** Adresse d'un stockage compatible S3 (MinIO, LocalStack, faux S3 de test). Absente : le vrai Amazon S3. En production : https obligatoire. */
+    AWS_S3_ENDPOINT: z.preprocess(emptyToUndefined, z.url("AWS_S3_ENDPOINT doit être une adresse complète").optional()),
     AWS_ACCESS_KEY_ID: optionalString,
     AWS_SECRET_ACCESS_KEY: optionalString,
     /** Durée de validité de l'adresse d'envoi d'un document vers S3, en secondes. */
@@ -55,6 +57,7 @@ const schema = z
         if (!env[name]) context.addIssue({ code: "custom", path: [name], message: `${name} est obligatoire en production` });
       }
       if (!env.APP_URL.startsWith("https://")) context.addIssue({ code: "custom", path: ["APP_URL"], message: "APP_URL doit être en https en production" });
+      if (env.AWS_S3_ENDPOINT && !env.AWS_S3_ENDPOINT.startsWith("https://")) context.addIssue({ code: "custom", path: ["AWS_S3_ENDPOINT"], message: "AWS_S3_ENDPOINT doit être en https en production" });
       for (const name of ["AWS_REGION", "AWS_S3_BUCKET"] as const) {
         if (!env[name]) context.addIssue({ code: "custom", path: [name], message: `${name} est obligatoire en production (stockage des documents)` });
       }

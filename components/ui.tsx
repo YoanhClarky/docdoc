@@ -5,7 +5,7 @@ import type { ComponentProps, ReactNode } from "react";
    pastilles grises, cartes à filet fin et sans ombre. */
 
 // ------------------------------------------------------------------ boutons
-type Variant = "primary" | "secondary" | "text";
+type Variant = "primary" | "secondary" | "text" | "danger";
 
 const BUTTON_BASE =
   "inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded px-4 text-sm font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50";
@@ -13,6 +13,7 @@ const BUTTON_VARIANTS: Record<Variant, string> = {
   primary: "bg-brand text-white hover:bg-brand-hover",
   secondary: "border border-line bg-white text-brand hover:bg-brand-soft",
   text: "px-3 text-brand hover:bg-brand-soft",
+  danger: "bg-bad text-white hover:opacity-90",
 };
 
 export function buttonClass(variant: Variant = "primary", className = ""): string {

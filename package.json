@@ -18,7 +18,8 @@
     "admin:grant-super-admin": "tsx scripts/grant-super-admin.ts",
     "postinstall": "prisma generate",
     "maintenance:purge": "tsx scripts/purge-expired.ts",
-    "s3:check": "tsx scripts/check-s3.ts"
+    "s3:check": "tsx scripts/check-s3.ts",
+    "dev:create-account": "tsx scripts/create-dev-account.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1183.0",

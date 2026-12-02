@@ -223,6 +223,14 @@ describe("configuration du stockage (S3)", () => {
     withEnv({ AWS_ACCESS_KEY_ID: "AKIAFAKEFAKEFAKE1234", AWS_SECRET_ACCESS_KEY: "secret" }, () => expect(() => getEnv()).not.toThrow());
   });
 
+  it("accepte un stockage compatible S3 (AWS_S3_ENDPOINT), mais en https seulement en production", () => {
+    withEnv({ AWS_S3_ENDPOINT: "http://127.0.0.1:9100" }, () => expect(getEnv().AWS_S3_ENDPOINT).toBe("http://127.0.0.1:9100")); // en développement : permis
+    withEnv({ AWS_S3_ENDPOINT: "pas une adresse" }, () => expect(() => getEnv()).toThrowError(/AWS_S3_ENDPOINT/));
+    const production = { NODE_ENV: "production", APP_URL: "https://docdoc.codigone.com", ...MAIL, AWS_REGION: "eu-north-1", AWS_S3_BUCKET: "mon-bucket" };
+    withEnv({ ...production, AWS_S3_ENDPOINT: "http://minio.interne:9000" }, () => expect(() => getEnv()).toThrowError(/AWS_S3_ENDPOINT doit être en https en production/));
+    withEnv({ ...production, AWS_S3_ENDPOINT: "https://minio.exemple.fr" }, () => expect(getEnv().AWS_S3_ENDPOINT).toBe("https://minio.exemple.fr"));
+  });
+
   it("borne la durée des adresses signées : 900 s à l'envoi et 60 s au téléchargement par défaut", () => {
     withEnv({ UPLOAD_URL_TTL_SECONDS: undefined, DOWNLOAD_URL_TTL_SECONDS: undefined }, () => {
       expect(getEnv().UPLOAD_URL_TTL_SECONDS).toBe(900);

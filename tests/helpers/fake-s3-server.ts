@@ -29,7 +29,7 @@ export interface FakeRequestLog {
   verdict: "ok" | "signature-mismatch" | "expired" | "no-signature" | "not-found" | "other";
 }
 
-export async function startFakeS3(options: { bucket: string; region: string }) {
+export async function startFakeS3(options: { bucket: string; region: string; /** Port fixe (sinon un port libre au hasard). */ port?: number; /** Répond comme un bucket dont le CORS autorise ces origines, pour tester un navigateur réel. */ corsOrigins?: string[] }) {
   const objects = new Map<string, FakeObject>();
   const requests: FakeRequestLog[] = [];
   const failures: number[] = [];
@@ -74,6 +74,22 @@ export async function startFakeS3(options: { bucket: string; region: string }) {
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://fake");
+
+    // CORS d'un bucket réel : la demande préalable (OPTIONS) du navigateur, puis les en-têtes sur chaque réponse.
+    const origin = String(req.headers.origin ?? "");
+    if (options.corsOrigins && origin) {
+      if (!options.corsOrigins.includes(origin)) {
+        res.writeHead(403);
+        return res.end();
+      }
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Expose-Headers", "ETag");
+      res.setHeader("Vary", "Origin");
+      if (req.method === "OPTIONS") {
+        res.writeHead(200, { "Access-Control-Allow-Methods": "PUT, GET", "Access-Control-Allow-Headers": String(req.headers["access-control-request-headers"] ?? "Content-Type"), "Access-Control-Max-Age": "3000" });
+        return res.end();
+      }
+    }
     const [bucket, ...rest] = url.pathname.split("/").filter(Boolean).map((part) => decodeURIComponent(part));
     const key = rest.join("/");
     const chunks: Buffer[] = [];
@@ -143,7 +159,7 @@ export async function startFakeS3(options: { bucket: string; region: string }) {
     return xml(res, 405, "MethodNotAllowed", "The specified method is not allowed against this resource.");
   });
 
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(options.port ?? 0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("le faux S3 n'a pas démarré");
 

@@ -4,8 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { formatBytes } from "@/lib/api";
+
 import { BellIcon, CloseIcon, FolderSharedIcon, HelpIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon } from "./icons";
 import { LogoMark } from "./logo";
+import { useSession } from "./session-provider";
 import { Avatar } from "./ui";
 
 const NAV = [
@@ -22,23 +25,19 @@ const ICON = "shrink-0 text-ink-2 group-aria-[current=page]:text-brand";
  * La coque de tous les écrans connectés, sur le modèle de la maquette : une barre en haut (menu,
  * logo, titre de la page, aide, notifications, profil) et un menu à gauche dont l'élément actif a
  * une pastille bleue. Sur téléphone le menu devient un tiroir ; sur grand écran, le bouton le replie.
+ * L'utilisateur et l'espace utilisé viennent de la session (voir session-provider.tsx).
  */
-export function AppShell({
-  user,
-  storage,
-  children,
-}: {
-  user: { firstName: string; lastName: string; initials: string };
-  storage: { usedGb: number; totalGb: number };
-  children: React.ReactNode;
-}) {
+export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { session, logout } = useSession();
+  const user = session.status === "ready" ? session.user : null;
+  const usage = session.status === "ready" ? session.usage : null;
   const [drawerOpen, setDrawerOpen] = useState(false); // tiroir, sur téléphone
   const [collapsed, setCollapsed] = useState(false); // menu replié, sur grand écran
   const menuButton = useRef<HTMLButtonElement>(null);
 
   const title = NAV.find((item) => item.href === pathname)?.label ?? "DocDoc";
-  const percent = Math.round((storage.usedGb / storage.totalGb) * 100);
+  const percent = usage && usage.storage.limitBytes > 0 ? Math.min(100, Math.round((usage.storage.usedBytes / usage.storage.limitBytes) * 100)) : 0;
 
   // Échap ferme le tiroir et rend le focus au bouton qui l'a ouvert.
   useEffect(() => {
@@ -92,8 +91,8 @@ export function AppShell({
           <button type="button" aria-label="Notifications" className="grid size-10 place-items-center rounded-full sm:size-12 text-ink-2 hover:bg-hover">
             <BellIcon />
           </button>
-          <Link href="/profile" aria-label={`Profil de ${user.firstName} ${user.lastName}`} className="ml-1 grid size-10 place-items-center rounded-full sm:size-12 hover:bg-hover">
-            <Avatar initials={user.initials} />
+          <Link href="/profile" aria-label={user ? `Profil de ${user.name}` : "Profil"} className="ml-1 grid size-10 place-items-center rounded-full sm:size-12 hover:bg-hover">
+            <Avatar initials={user?.initials ?? "…"} />
           </Link>
         </div>
       </header>
@@ -131,27 +130,36 @@ export function AppShell({
           </ul>
 
           <hr className="my-2 border-line" />
-          <Link href="/login" onClick={() => setDrawerOpen(false)} className={ITEM}>
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              void logout();
+            }}
+            className={`${ITEM} w-[calc(100%-0.75rem)] text-left`}
+          >
             <LogoutIcon className={ICON} />
             Se déconnecter
-          </Link>
+          </button>
 
-          <div className="mt-auto px-6 pt-6 pb-4">
-            <p className="text-xs font-medium text-ink">Stockage</p>
-            <div
-              role="progressbar"
-              aria-label="Espace utilisé"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent}
-              className="mt-2 h-1 overflow-hidden rounded-full bg-line"
-            >
-              <div className="h-full rounded-full bg-brand" style={{ width: `${percent}%` }} />
+          {usage ? (
+            <div className="mt-auto px-6 pt-6 pb-4">
+              <p className="text-xs font-medium text-ink">Stockage</p>
+              <div
+                role="progressbar"
+                aria-label="Espace utilisé"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+                className="mt-2 h-1 overflow-hidden rounded-full bg-line"
+              >
+                <div className="h-full rounded-full bg-brand" style={{ width: `${percent}%` }} />
+              </div>
+              <p className="mt-2 text-xs text-ink-2">
+                {formatBytes(usage.storage.usedBytes)} utilisés sur {formatBytes(usage.storage.limitBytes)}
+              </p>
             </div>
-            <p className="mt-2 text-xs text-ink-2">
-              {storage.usedGb.toString().replace(".", ",")} Go utilisés sur {storage.totalGb} Go
-            </p>
-          </div>
+          ) : null}
         </nav>
 
         <main id="main" className="min-w-0 flex-1">

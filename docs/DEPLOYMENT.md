@@ -99,7 +99,7 @@ Un seul bucket pour toutes les organisations (`AWS_S3_BUCKET`, `AWS_REGION`). R�
 
 `s3:ListBucket` n'est pas là pour lister : sans lui, S3 répond **403** (et non 404) à un HeadObject sur un objet absent, et DocDoc prendrait un envoi pas encore terminé pour une panne. Ne mettez pas de condition `s3:prefix` dessus : elle ne s'applique pas à HeadObject et le ferait refuser.
 
-**CORS du bucket**, indispensable parce que le navigateur envoie et télécharge directement (remplacez l'origine par celle de `APP_URL`) :
+**CORS du bucket**, indispensable parce que le navigateur envoie et télécharge directement (remplacez l'origine par celle de `APP_URL` ; en développement, ajoutez `"http://localhost:3000"` à `AllowedOrigins`) :
 
 ```json
 [

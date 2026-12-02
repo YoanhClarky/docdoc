@@ -49,7 +49,7 @@ export function getObjectStorage(): ObjectStorage {
     logger.error("AWS_REGION ou AWS_S3_BUCKET n'est pas défini : le stockage des documents est désactivé");
     throw storageUnavailable();
   }
-  scope.__docdocStorage = createS3Storage({ region: env.AWS_REGION, bucket: env.AWS_S3_BUCKET });
+  scope.__docdocStorage = createS3Storage({ region: env.AWS_REGION, bucket: env.AWS_S3_BUCKET, ...(env.AWS_S3_ENDPOINT ? { endpoint: env.AWS_S3_ENDPOINT } : {}) });
   return scope.__docdocStorage;
 }
 
