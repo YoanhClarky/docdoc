@@ -4,7 +4,7 @@ Plateforme SaaS multi-organisations de stockage et de partage de fichiers (`docd
 
 | | État |
 | --- | --- |
-| **Frontend** | **Connexion, tableau de bord et « Partagés avec moi » branchés sur l'API** : envoyer (vers S3, avec progression), lister avec recherche, filtres (type, auteur, période), tri et pagination, télécharger, renommer, supprimer, **partager avec un ou plusieurs membres**, cloche de **notifications** dans l'application, espace utilisé, déconnexion. L'inscription et le profil restent des gabarits statiques |
+| **Frontend** | **Tous les écrans sont branchés sur l'API** : inscription avec code par e-mail, connexion (avec double authentification), tableau de bord (envoyer vers S3, lister avec recherche, filtres, tri et pagination, télécharger, renommer, supprimer, partager avec un ou plusieurs membres), « Partagés avec moi », cloche de notifications, **équipe** (inviter par e-mail, renvoyer, changer un rôle, retirer), acceptation d'une invitation et **profil** (nom, mot de passe, double authentification, appareils connectés). À venir : écrans `/admin` |
 | **Backend** | Fait et testé : socle, base de données, authentification (avec codes par e-mail et double authentification), organisations, rôles et permissions, invitations, offres en francs CFA (avec lots d'utilisateurs et abonnement d'archive), S3, documents, dossiers, quotas et archive. À venir : SUPER_ADMIN (API), partages, historique consultable, e-mails d'abonnement, OpenAPI |
 
 ## Démarrer
@@ -51,15 +51,18 @@ Détails, variables, déploiement sur un serveur Ubuntu avec PM2 et nginx : [doc
 
 ## Les écrans (frontend)
 
-`/login` et `/dashboard` sont **réels** : `lib/api.ts` (client de l'API), `lib/upload.ts` (l'envoi en trois étapes vers S3), `components/session-provider.tsx` (qui est connecté, quelle organisation, combien d'espace), `components/documents-dashboard.tsx` (les fichiers). Les pages restent statiques (`cacheComponents`) : tout ce qui est personnel est chargé par le navigateur après l'affichage. Les écrans `/register`, `/shared` et `/profile` sont encore des gabarits : leurs données sont dans `lib/data.ts`, rien n'y est vérifié ni enregistré. Le style suit la maquette (un tableau de bord Google AdSense) : barre du haut de 64 px, menu de 256 px à pastille bleue, cartes à filet fin, tableaux, pagination, texte de 14 px en Roboto. Toutes les couleurs sont dans `app/globals.css`.
+Tous les écrans parlent à l'API : `lib/api.ts` (le client, avec des messages d'erreur précis), `lib/upload.ts` (l'envoi en trois étapes vers S3), `lib/navigation.ts` (le retour après connexion, limité aux adresses du site), `components/session-provider.tsx` (qui est connecté, quelle organisation, combien d'espace, quel forfait). Les pages restent statiques (`cacheComponents`) : tout ce qui est personnel est chargé par le navigateur après l'affichage. Le style suit la maquette (un tableau de bord Google AdSense) : barre du haut de 64 px, menu de 256 px à pastille bleue, cartes à filet fin, tableaux, pagination, texte de 14 px en Roboto. Toutes les couleurs sont dans `app/globals.css`.
 
 | Adresse | Écran |
 | --- | --- |
-| `/login`, `/register` | authentification |
-| `/dashboard` | tableau de bord |
-| `/shared` | fichiers partagés avec moi (recherche, filtres, tri) |
-| `/profile` | profil |
+| `/login` | connexion, avec la seconde étape de la double authentification ; `?next=` renvoie ensuite à la page demandée |
+| `/register` | inscription, puis code à 6 chiffres reçu par e-mail, puis ouverture de la session |
+| `/invitations/accept?token=` | la page du lien de l'e-mail d'invitation : se connecter ou créer un compte, puis accepter |
+| `/dashboard` | les fichiers : recherche, filtres, tri, pagination, envoi, téléchargement, partage |
+| `/shared` | « Partagés avec moi » |
+| `/team` | l'équipe : membres, rôles, invitations, places occupées |
+| `/profile` | le nom, le mot de passe, la double authentification, les appareils connectés |
 
-`app/(auth)/` et `app/(app)/` sont les deux cadres ; `components/` les éléments d'interface ; `StaticForm` remplace les vraies actions de formulaire des écrans qui ne sont pas encore branchés sur l'API.
+`app/(auth)/` et `app/(app)/` sont les deux cadres ; `components/` les éléments d'interface.
 
 Next.js 16 avec `cacheComponents` : avant de modifier des pages, lisez `node_modules/next/dist/docs/` (voir `AGENTS.md`). Les routes de l'API ne sont pas mises en cache.

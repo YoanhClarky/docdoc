@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { ApiError, api } from "@/lib/api";
+import { safeNextPath } from "@/lib/navigation";
 
 import { PasswordField } from "./password-field";
 import { Button, TextField } from "./ui";
@@ -25,7 +26,7 @@ export function LoginForm() {
   useEffect(() => {
     let alive = true;
     api("/auth/me")
-      .then(() => alive && router.replace("/dashboard"))
+      .then(() => alive && router.replace(safeNextPath(window.location.search) ?? "/dashboard"))
       .catch(() => undefined); // pas de session : on reste sur la connexion
     return () => {
       alive = false;
@@ -51,7 +52,7 @@ export function LoginForm() {
           return;
         }
       }
-      router.push("/dashboard");
+      router.push(safeNextPath(window.location.search) ?? "/dashboard");
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Une erreur est survenue. Réessayez.");
       setBusy(false);

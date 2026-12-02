@@ -19,6 +19,8 @@ interface SessionApi {
   session: Session;
   /** Relit l'usage du stockage (après un envoi, une suppression...). */
   refreshUsage: () => Promise<void>;
+  /** Relit toute la session (après un changement de nom, l'activation de la double authentification...). */
+  reload: () => void;
   /** Crée l'organisation de l'utilisateur quand il n'en a pas encore. */
   createOrganization: (name: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -94,6 +96,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setSession((current) => (current.status === "ready" ? { ...current, usage } : current));
   }, []);
 
+  const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+
   const createOrganization = useCallback(async (name: string) => {
     await api("/organizations", { method: "POST", body: { name } });
     setReloadKey((key) => key + 1);
@@ -104,6 +108,6 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     router.replace("/login");
   }, [router]);
 
-  const value = useMemo(() => ({ session, refreshUsage, createOrganization, logout }), [session, refreshUsage, createOrganization, logout]);
+  const value = useMemo(() => ({ session, refreshUsage, reload, createOrganization, logout }), [session, refreshUsage, reload, createOrganization, logout]);
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

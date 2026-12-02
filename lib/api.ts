@@ -16,6 +16,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Le texte d'une erreur de l'API. Pour une erreur de validation, le message général (« Certaines informations sont invalides ») ne dit rien :
+ * on montre plutôt ce que le serveur reproche précisément (« Le nom doit faire au moins 2 caractères »).
+ */
+function errorText(error: { code?: string; message?: string; details?: unknown } | undefined): string {
+  if (error?.code === "VALIDATION_ERROR" && Array.isArray(error.details)) {
+    const reasons = error.details.map((detail) => (typeof detail === "object" && detail !== null && "message" in detail ? String((detail as { message: unknown }).message) : "")).filter(Boolean);
+    if (reasons.length > 0) return [...new Set(reasons)].join(" ");
+  }
+  return error?.message ?? "Une erreur est survenue. Réessayez.";
+}
+
 export async function api<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<{ data: T; meta: Record<string, unknown> }> {
   let response: Response;
   try {
@@ -37,7 +49,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     payload = null;
   }
   if (!response.ok || !payload?.success) {
-    throw new ApiError(payload?.error?.code ?? "UNKNOWN", payload?.error?.message ?? "Une erreur est survenue. Réessayez.", response.status, payload?.error?.details);
+    throw new ApiError(payload?.error?.code ?? "UNKNOWN", errorText(payload?.error), response.status, payload?.error?.details);
   }
   return { data: payload.data as T, meta: payload.meta ?? {} };
 }
@@ -48,7 +60,29 @@ export interface UserView {
   id: string;
   email: string;
   name: string;
+  emailVerified: boolean;
   twoFactorEnabled: boolean;
+  platformRole: "USER" | "SUPER_ADMIN";
+}
+
+/** Un appareil connecté : une session ouverte (jamais son jeton). */
+export interface DeviceItem {
+  id: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  current: boolean;
+}
+
+/** « Chrome sur Windows » à partir de l'en-tête User-Agent : assez pour reconnaître son appareil, sans prétendre à l'exactitude. */
+export function describeAgent(userAgent: string | null): string {
+  if (!userAgent) return "Appareil inconnu";
+  const browser = /Edg\//.test(userAgent) ? "Edge" : /OPR\/|Opera/.test(userAgent) ? "Opera" : /Firefox\//.test(userAgent) ? "Firefox" : /Chrome\//.test(userAgent) ? "Chrome" : /Safari\//.test(userAgent) ? "Safari" : null;
+  const system = /Windows/.test(userAgent) ? "Windows" : /iPhone|iPad/.test(userAgent) ? "iOS" : /Android/.test(userAgent) ? "Android" : /Mac OS X|Macintosh/.test(userAgent) ? "macOS" : /Linux/.test(userAgent) ? "Linux" : null;
+  if (browser && system) return `${browser} sur ${system}`;
+  return browser ?? system ?? userAgent.slice(0, 40);
 }
 
 export interface OrganizationSummary {
@@ -146,7 +180,31 @@ export interface MemberItem {
   id: string;
   userId: string;
   name: string;
+  /** Visible seulement pour le propriétaire et les administrateurs. */
+  email: string | null;
   role: string;
+  joinedAt: string;
+}
+
+export type InvitationStatus = "PENDING" | "ACCEPTED" | "REVOKED" | "EXPIRED";
+
+export interface InvitationItem {
+  id: string;
+  email: string;
+  role: string;
+  status: InvitationStatus;
+  expiresAt: string;
+  createdAt: string;
+  lastSentAt: string;
+  sendCount: number;
+  invitedBy: string | null;
+}
+
+/** Les places de l'offre : membres plus invitations en attente, sur la limite. */
+export interface SeatsInfo {
+  members: number;
+  pendingInvitations: number;
+  limit: number;
 }
 
 export interface ShareItem {
