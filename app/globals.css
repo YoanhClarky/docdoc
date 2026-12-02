@@ -1,26 +1,62 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/*
+ * Le style de DocDoc suit celui d'un tableau de bord Google (AdSense) : fond blanc, filets gris
+ * clair, un seul bleu pour les actions, texte de 14 px. Toutes les couleurs sont définies ici,
+ * une fois : `text-ink`, `bg-brand`, `border-line`... dans les composants.
+ */
+@theme {
+  --color-ink: #202124; /* texte */
+  --color-ink-2: #5f6368; /* texte secondaire, icônes */
+  --color-line: #dadce0; /* filets et contours */
+  --color-surface: #f8f9fa; /* fond des écrans d'authentification */
+  --color-hover: #f1f3f4; /* survol, pastilles neutres */
+  --color-brand: #1a73e8; /* actions, liens, élément actif */
+  --color-brand-hover: #1765cc;
+  --color-brand-soft: #e8f0fe; /* pastille de l'élément actif du menu */
+  --color-brand-ink: #174ea6;
+  --color-ok: #137333;
+  --color-ok-soft: #e6f4ea;
+  --color-warn: #7a4a00;
+  --color-warn-soft: #fef7e0;
+  --color-bad: #c5221f;
+  --color-bad-soft: #fce8e6;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-roboto), "Google Sans", "Segoe UI", system-ui, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  color-scheme: light;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: #ffffff;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+/* Un lien « sauter au contenu » pour le clavier : visible seulement quand il a le focus. */
+.skip-link {
+  position: absolute;
+  left: 8px;
+  top: -48px;
+  z-index: 60;
+  padding: 8px 16px;
+  border-radius: 4px;
+  background: var(--color-brand);
+  color: #fff;
+  font-weight: 500;
+}
+.skip-link:focus {
+  top: 8px;
 }
