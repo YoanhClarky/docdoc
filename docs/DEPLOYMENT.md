@@ -11,7 +11,7 @@ npm run db:create           # crée les bases « docdoc » et « docdoc_test » 
 npm run db:deploy           # applique les migrations
 npm run db:seed             # copie les rôles, permissions et plans en base
 npm run dev                 # http://localhost:3000
-npm test                    # 200+ tests, sur la base docdoc_test
+npm test                    # 300+ tests, sur la base docdoc_test
 ```
 
 Sans `MAIL_PASSWORD`, les e-mails (codes de vérification, invitations) s'affichent dans la console du serveur : de quoi essayer l'inscription sans fournisseur d'e-mails. Les tests n'envoient jamais rien.
@@ -28,7 +28,7 @@ Une migration est un fichier SQL dans `prisma/migrations/`, commité. Les règle
 
 ## Variables d'environnement
 
-Le modèle complet et commenté est `.env.example`. Les obligatoires : `DATABASE_URL`, `AUTH_SECRET` (32 caractères au moins), `APP_URL`. En production, `APP_URL` doit être en `https` et `MAIL_HOST`, `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_FROM` sont obligatoires : **le serveur refuse de démarrer** sans eux, avec un message qui nomme la variable fautive (jamais sa valeur).
+Le modèle complet et commenté est `.env.example`. Les obligatoires : `DATABASE_URL`, `AUTH_SECRET` (32 caractères au moins), `APP_URL`. En production, `APP_URL` doit être en `https`, `MAIL_HOST`, `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_FROM` sont obligatoires, ainsi que `AWS_REGION` et `AWS_S3_BUCKET` : **le serveur refuse de démarrer** sans eux, avec un message qui nomme la variable fautive (jamais sa valeur).
 
 `AUTH_SECRET` : ne le changez pas sans raison. Il chiffre les secrets de double authentification et signe les codes ; le changer force chaque utilisateur à réactiver sa double authentification et invalide les codes en cours.
 
@@ -81,13 +81,47 @@ server {
 
 Derrière Cloudflare, mettez `CLIENT_IP_HEADER=cf-connecting-ip` dans `.env`.
 
+### 3 bis. Amazon S3
+
+Un seul bucket pour toutes les organisations (`AWS_S3_BUCKET`, `AWS_REGION`). Réglages à garder : bucket **privé**, blocage de tout accès public, ACL désactivées, chiffrement par défaut **SSE-S3**, HTTPS seulement. Les identifiants (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) restent dans le `.env` du serveur ; sur une machine AWS, un rôle IAM les remplace (ne les mettez pas).
+
+**Politique IAM** de l'utilisateur de l'application (remplacez le nom du bucket) :
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::docdoc-codigone-storage-2026/tenants/*" },
+    { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::docdoc-codigone-storage-2026" }
+  ]
+}
+```
+
+`s3:ListBucket` n'est pas là pour lister : sans lui, S3 répond **403** (et non 404) à un HeadObject sur un objet absent, et DocDoc prendrait un envoi pas encore terminé pour une panne. Ne mettez pas de condition `s3:prefix` dessus : elle ne s'applique pas à HeadObject et le ferait refuser.
+
+**CORS du bucket**, indispensable parce que le navigateur envoie et télécharge directement (remplacez l'origine par celle de `APP_URL`) :
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://docdoc.codigone.com"],
+    "AllowedMethods": ["PUT", "GET"],
+    "AllowedHeaders": ["Content-Type"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3000
+  }
+]
+```
+
+**Vérifier le bucket réel** : `npm run s3:check` (sur le serveur ou en local, avec le `.env`). Il écrit un objet de 5 octets sous `tenants/_check/`, le relit par une adresse signée, regarde ses caractéristiques (taille, type, chiffrement), l'efface, et dit quelle étape échoue avec le code d'erreur AWS (jamais un secret). Il ne vérifie pas le CORS : un envoi depuis un navigateur est le seul vrai test.
+
 ### 4. Tâche quotidienne
 
 ```cron
 17 3 * * *  cd /srv/docdoc && /usr/bin/npm run maintenance:purge >> logs/purge.log 2>&1
 ```
 
-Supprime les sessions expirées ou révoquées, les codes et les défis périmés depuis plus de 30 jours.
+Supprime les sessions expirées ou révoquées, les codes et les défis périmés depuis plus de 30 jours ; abandonne les envois de documents jamais finalisés (la place réservée est rendue) ; efface de S3 les documents supprimés depuis plus de 7 jours. Le code de sortie est 1 si un effacement S3 a échoué (il sera retenté au passage suivant).
 
 ### 5. Vérifier après un déploiement
 
@@ -136,6 +170,10 @@ Sauvegardez la base (`pg_dump`) chaque jour, et testez la restauration. `AUTH_SE
 | `organizations.test.ts` | création, rôles, permissions, membres |
 | `tenant-isolation.test.ts` | un utilisateur A ne peut rien sur l'organisation de B (IDOR), garde-fous de structure |
 | `invitations.test.ts` | jeton, expiration, usage unique, places, concurrence |
-| `plans.test.ts` | offres, droits, abonnement |
+| `plans.test.ts` | offres en FCFA, lots d'utilisateurs, abonnement d'archive, droits, abonnement |
+| `documents.test.ts` | envoi en deux étapes, taille réelle, quota et concurrence, droits, isolation entre organisations, suppression, maintenance |
+| `archive.test.ts` | archive : stockage séparé, archivage et restauration, archive pleine, concurrence |
+| `folders.test.ts` | dossiers : noms uniques, profondeur, déplacement, droits, isolation |
+| `storage-s3.test.ts` | la vraie implémentation S3 contre un faux serveur qui vérifie les signatures (taille, type, clé, expiration) |
 | `http-framework.test.ts` | erreurs, limites, corps, journal |
 | `admin-audit.test.ts` | SUPER_ADMIN, journal d'audit immuable, nettoyage |

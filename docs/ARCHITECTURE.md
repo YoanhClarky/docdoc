@@ -1,6 +1,6 @@
 # DocDoc, architecture du backend
 
-Ce document fixe les choix avant le code, comme le demande le cahier des charges (`prompt.txt`, §22). Il est mis à jour à chaque module. **Fait et testé : modules 1 à 7 (socle, base de données, authentification, organisations, rôles, invitations, plans) et l'attribution du premier SUPER_ADMIN.** Restent : S3, documents et quotas, partages, routes `/admin`, historique consultable, e-mails d'abonnement, OpenAPI.
+Ce document fixe les choix avant le code, comme le demande le cahier des charges (`prompt.txt`, §22). Il est mis à jour à chaque module. **Fait et testé : socle, base de données, authentification, organisations, rôles, invitations, plans (en francs CFA, avec lots d'utilisateurs et archive), S3, documents, dossiers, quotas et archive, et l'attribution du premier SUPER_ADMIN.** Restent : partages, routes `/admin`, historique consultable, e-mails d'abonnement, OpenAPI.
 
 ## 1. Les trois couches
 
@@ -15,7 +15,7 @@ Un Route Handler ne contient jamais de règle métier ni de requête. Un service
 ## 2. Organisation des dossiers
 
 ```
-app/api/v1/                 routes (auth/, organizations/, invitations/, plans/)
+app/api/v1/                 routes (auth/, organizations/ avec documents/, folders/, usage/, invitations/, plans/)
 server/
   config/                   env.ts (variables validées), plans.ts (offres versionnées), permissions.ts
   db/client.ts              client Prisma (adaptateur pg), un par processus
@@ -27,7 +27,9 @@ server/
     organizations/          création, appartenances, changement d'organisation active
     permissions/            rôles, permissions, contrôle d'accès
     invitations/            invitations par e-mail
-    plans/                  offres, abonnements, droits (« entitlements »)
+    plans/                  offres, lots d'utilisateurs, abonnement d'archive, droits (« entitlements »)
+    documents/              documents, dossiers, archive, maintenance (envois abandonnés, effacement S3)
+    storage/                S3 derrière une interface (adresses signées), comptabilité atomique des quotas
     audit/                  historique d'activité
     email/                  service d'envoi, gabarits, transports (console, SMTP, test)
 prisma/                     schema.prisma, migrations, seed.ts
@@ -76,15 +78,29 @@ Rôles d'organisation (table `Role`) : `OWNER`, `ADMIN`, `MEMBER`. Les permissio
 
 ## 6. Données (ce qui est créé dans cette phase)
 
-`User`, `Session`, `OneTimeCode` (vérification d'e-mail et mot de passe oublié), `TwoFactorChallenge`, `TwoFactorBackupCode`, `Organization`, `Role`, `Permission`, `RolePermission`, `OrganizationMember`, `OrganizationInvitation`, `Plan`, `Subscription`, `SubscriptionHistory`, `StorageUsage`, `ActivityLog`, `AdminAuditLog`.
+`User`, `Session`, `OneTimeCode` (vérification d'e-mail et mot de passe oublié), `TwoFactorChallenge`, `TwoFactorBackupCode`, `Organization`, `Role`, `Permission`, `RolePermission`, `OrganizationMember`, `OrganizationInvitation`, `Plan`, `Subscription`, `SubscriptionHistory`, `SeatPackGrant` (lots d'utilisateurs), `ArchiveSubscription`, `StorageUsage`, `Folder`, `Document`, `DocumentUpload`, `ActivityLog`, `AdminAuditLog`.
 
 Écarts assumés avec la liste du §13, pour éviter les doublons inutiles :
 
 - `VerificationToken`, `PasswordResetToken` et `EmailVerification` sont **une seule table**, `OneTimeCode`, avec un champ `purpose`.
 - `Account` (comptes OAuth d'Auth.js) n'est pas créée : il n'y a pas de connexion par un fournisseur externe.
-- `Document`, `DocumentUpload`, `DocumentShare`, `DocumentShareAccess`, `Folder` arrivent avec leurs modules (migrations suivantes).
+- `DocumentShare` et `DocumentShareAccess` arrivent avec le module des partages (migration suivante).
 
-Identifiants : UUID v7 (colonne `uuid`). Octets : `BigInt`. Adresses e-mail : stockées en minuscules, unicité sur la valeur normalisée. Contraintes qui dépassent Prisma (une seule invitation en attente par organisation et adresse, déclencheur d'immutabilité) : écrites en SQL dans la migration.
+Identifiants : UUID v7 (colonne `uuid`), sauf `Document` : UUID v4 aléatoire, car la clé S3 en est faite avant l'insertion et ne doit rien révéler de l'ordre des envois. Prix : entiers, en francs CFA (le franc CFA n'a pas de centimes). Octets : `BigInt`. Adresses e-mail : stockées en minuscules, unicité sur la valeur normalisée. Contraintes qui dépassent Prisma (une seule invitation en attente par organisation et adresse, déclencheur d'immutabilité) : écrites en SQL dans la migration.
+
+## 6 bis. Stockage S3, quotas et archive
+
+**Le fichier ne passe pas par le serveur.** Le navigateur l'envoie directement à S3 par une adresse signée (PUT) de 15 minutes ; il le télécharge par une adresse signée (GET) de 60 secondes. Le serveur tient la base : droits, place, état. Un seul bucket pour toutes les organisations, clés `tenants/<organisation>/files/<document>` fabriquées par le serveur (jamais le nom du fichier, jamais une clé reçue du client). La clé S3 n'est jamais renvoyée. Avant tout accès à S3, la clé est recalculée depuis l'organisation et le document et comparée à celle de la base ; si elles diffèrent, on refuse.
+
+**L'interface `ObjectStorage`** (`server/modules/storage/object-storage.ts`) est la seule porte vers S3 : adresse d'envoi, adresse de téléchargement, `head`, `delete`. L'implémentation réelle (`s3-storage.ts`, kit AWS officiel) règle `requestChecksumCalculation: WHEN_REQUIRED` (sans cela le kit met dans l'adresse signée la somme de contrôle CRC32 d'un corps vide et S3 refuse tout envoi) et signe `content-length` et `content-type` : S3 rejette un envoi d'une autre taille ou d'un autre type. Le chiffrement SSE-S3 est le réglage par défaut du bucket ; on le vérifie à la finalisation (HeadObject) et on journalise un objet non chiffré, plutôt que de signer un en-tête de plus que le navigateur devrait envoyer.
+
+**Un envoi en 3 étapes** (`initiate`, envoi à S3, `complete`). `initiate` réserve la place et crée `Document` (PENDING) et `DocumentUpload` ; `complete` lit la taille et le type RÉELS (HeadObject), refuse et efface un objet qui ne correspond pas à l'annonce, puis fait passer la réservation en place utilisée. Un envoi non finalisé n'est pas un document (absent des listes, introuvable au téléchargement). La maintenance (`npm run maintenance:purge`) abandonne les envois dont la réservation (2 h) a expiré et efface de S3 les documents supprimés depuis plus de 7 jours.
+
+**Quotas : une instruction SQL par décision.** `UPDATE "StorageUsage" ... FROM "Subscription" WHERE usedBytes + reservedBytes + demande <= storageLimitBytes AND abonnement actif`. La vérification de la limite et la modification du compteur sont la même instruction : il n'y a pas de « je lis, je compare, j'écris » que deux requêtes simultanées pourraient croiser (test : 10 demandes de 30 Mo en parallèle sur 100 Mo, exactement 3 passent). Une contrainte `CHECK` empêche tout compteur négatif, et `checkUsageConsistency` recalcule les compteurs d'après les documents pour détecter une dérive (les tests la vérifient après chaque scénario).
+
+**L'archive est un espace séparé, avec son propre abonnement.** Trois compteurs : `usedBytes` (stockage de l'offre), `reservedBytes` (envois en cours, imputés à l'offre) et `archiveUsedBytes` (archive). Archiver déplace un document de l'un à l'autre dans une seule transaction (`tryMoveToArchive` vérifie l'archive, `tryRestoreFromArchive` vérifie l'offre) : l'archive n'ajoute rien à l'offre et inversement. L'archive est un état du document (`archivedAt`), pas un déplacement d'objet S3 : la clé ne change jamais.
+
+**Offres, lots et archive** (`server/config/plans.ts`, version de configuration 2). Trois achats indépendants, attribués par le SUPER_ADMIN après paiement hors plateforme : une offre (Starter 3 000, Business 15 000, Professional 50 000 FCFA, Enterprise sur devis), des lots d'utilisateurs (+5 pour 5 000, +20 pour 18 000 FCFA, qui s'ajoutent aux utilisateurs de l'offre), un abonnement d'archive. Tout passe par `getEntitlements` : `maxUsers` = utilisateurs de l'offre + lots actifs.
 
 ## 7. Risques identifiés et réponse
 
@@ -101,8 +117,13 @@ Identifiants : UUID v7 (colonne `uuid`). Octets : `BigInt`. Adresses e-mail : st
 | Fuite par les journaux | pino avec masquage ; ni mot de passe, ni code, ni jeton, ni clé AWS dans les journaux ou l'historique |
 | Limiteur en mémoire et plusieurs processus | à déployer avec **1 instance** PM2 (comme les autres sites Codigone) ; sinon passer le limiteur sur PostgreSQL ou Redis |
 | Adresse IP inconnue derrière nginx | `CLIENT_IP_HEADER` (par défaut `x-real-ip`) : nginx doit le transmettre, sinon seules les limites par adresse e-mail s'appliquent |
-| Corps de requête géant | lecture limitée à 64 Ko pour le JSON |
+| Corps de requête géant | lecture limitée à 64 Ko pour le JSON (les fichiers vont directement à S3) |
+| Dépassement concurrent du quota | une instruction SQL qui vérifie la limite et modifie le compteur ; contrainte `CHECK` ; test de concurrence |
+| Fichier d'une autre taille ou d'un autre type que celui annoncé | adresse signée liée à la taille et au type (S3 refuse), puis HeadObject à la finalisation : objet refusé et effacé |
+| Accès ou effacement S3 sur une clé qui n'est pas celle de l'organisation | clé jamais reçue du client, recalculée et comparée avant chaque appel S3 ; effacement refusé si elles diffèrent |
+| Adresse de téléchargement conservée ou partagée | 60 secondes, redemandée à chaque téléchargement, après vérification du droit ; téléchargement forcé (`attachment`) |
+| Réservations orphelines (envoi jamais terminé) | réservation de 2 h, plafond de 50 envois en cours, nettoyage par la maintenance |
 
 ## 8. Hors périmètre de cette phase
 
-Paiements, interface, S3, documents, partages, routes `/admin` (le Super Admin n'a pour l'instant que son script d'attribution), envoi réel d'e-mails tant que `MAIL_PASSWORD` n'est pas renseigné (les messages sont alors écrits dans la console du serveur, en développement seulement).
+Paiements, interface, partages, routes `/admin` (le Super Admin n'a pour l'instant que son script d'attribution ; l'attribution des offres, lots et archives existe en fonctions de service, testées, que ces routes appelleront), envoi en plusieurs parties des fichiers de plus de 5 Gio, envoi réel d'e-mails tant que `MAIL_PASSWORD` n'est pas renseigné (les messages sont alors écrits dans la console du serveur, en développement seulement).

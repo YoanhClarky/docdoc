@@ -1,5 +1,5 @@
 import { PERMISSIONS, ROLES, ROLE_KEYS, type PermissionKey } from "@/server/config/permissions";
-import { PLANS, PLAN_CONFIG_VERSION } from "@/server/config/plans";
+import { CURRENCY, PLANS, PLAN_CONFIG_VERSION } from "@/server/config/plans";
 import type { PlanCode, PrismaClient } from "@/server/generated/prisma/client";
 
 /**
@@ -39,7 +39,8 @@ export async function seedReferenceData(db: PrismaClient): Promise<void> {
   for (const [code, plan] of Object.entries(PLANS) as Array<[PlanCode, (typeof PLANS)[PlanCode]]>) {
     const values = {
       name: plan.name,
-      priceMonthlyCents: plan.priceMonthlyCents,
+      price: plan.price,
+      currency: CURRENCY,
       storageLimitBytes: plan.storageLimitBytes === null ? null : BigInt(plan.storageLimitBytes),
       maxUsers: plan.maxUsers,
       features: [...plan.features],

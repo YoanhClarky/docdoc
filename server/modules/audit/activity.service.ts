@@ -31,7 +31,20 @@ export type ActivityAction =
   | "invitation.sent"
   | "invitation.resent"
   | "invitation.revoked"
-  | "invitation.accepted";
+  | "invitation.accepted"
+  | "document.uploaded"
+  | "document.upload_failed"
+  | "document.downloaded"
+  | "document.renamed"
+  | "document.moved"
+  | "document.deleted"
+  | "document.archived"
+  | "document.restored"
+  | "document.purged"
+  | "folder.created"
+  | "folder.renamed"
+  | "folder.moved"
+  | "folder.deleted";
 
 /** Les événements dont on garde l'adresse IP. */
 const SECURITY_ACTIONS: ReadonlySet<ActivityAction> = new Set([

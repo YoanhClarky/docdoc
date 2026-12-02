@@ -59,8 +59,9 @@ Parcours d'inscription : `register` → l'utilisateur reçoit un code → `verif
 | `GET /organizations/:id/members` | `members.read` | | `{ members: [{ id, userId, name, email, role, joinedAt }] }` (`email` : `null` sauf pour OWNER et ADMIN) |
 | `PATCH /organizations/:id/members/:memberId` | `members.update_role` | `role` : `ADMIN` ou `MEMBER` | `{ member }`. Le rôle du propriétaire ne change pas |
 | `DELETE /organizations/:id/members/:memberId` | `members.remove` | | `200`. Pas le propriétaire, pas soi-même ; un ADMIN ne retire qu'un MEMBER |
-| `GET /organizations/:id/subscription` | `subscription.read` | | plan, limites, places (`seats`), `overLimits` |
-| `GET /plans` | public | | les quatre offres |
+| `GET /organizations/:id/subscription` | `subscription.read` | | plan, limites, places (`seats` : `limit`, `planSeats`, `extraSeats`, `members`, `pendingInvitations`), abonnement d'archive (`archive`, `null` s'il n'y en a jamais eu), `overLimits` |
+| `GET /organizations/:id/usage` | `subscription.read` | | le stockage utilisé, réservé, disponible, et l'archive : voir « Documents » |
+| `GET /plans` | public | | le catalogue : `plans` (les quatre offres), `seatPacks` (lots d'utilisateurs), `archiveTiers` (paliers d'archive), `billingPeriod`. Prix en francs CFA (`currency: "XOF"`), `null` : sur devis ou pas encore défini |
 
 ## Invitations
 
@@ -73,6 +74,59 @@ Parcours d'inscription : `register` → l'utilisateur reçoit un code → `verif
 | `POST /invitations/accept` | session, e-mail vérifié | `token` | `{ organization }`. Il faut être connecté avec l'adresse invitée |
 
 Le lien de l'e-mail pointe vers `${APP_URL}/invitations/accept?token=...` : c'est une page du frontend, qui appelle `POST /invitations/accept` avec le jeton (après connexion ou inscription avec la même adresse).
+
+## Documents
+
+Le fichier ne passe **jamais** par l'API : il voyage directement entre le navigateur et Amazon S3, par une adresse signée de courte durée. L'API tient la base : droits, place restante, état de chaque document. Toutes ces routes sont sous `/organizations/:id/` ; un document n'est jamais cherché par son seul identifiant, toujours dans l'organisation du membre (un document d'une autre organisation donne `404 DOCUMENT_NOT_FOUND`, comme un document inexistant). La clé S3 n'est jamais renvoyée.
+
+### Envoyer un document (3 étapes)
+
+```text
+1. POST /organizations/:id/documents/upload/initiate   { name, size, contentType?, folderId? }
+   -> 201 { document: { id, status: "PENDING", ... }, upload: { url, method: "PUT", headers, expiresAt, completeBefore } }
+2. PUT  <upload.url>   avec les en-têtes de upload.headers (Content-Type), et un corps de EXACTEMENT `size` octets   (navigateur -> S3)
+3. POST /organizations/:id/documents/upload/complete   { documentId }
+   -> 200 { document: { status: "AVAILABLE", ... } }
+```
+
+À l'étape 1, le serveur vérifie le droit (`documents.upload`) et l'abonnement, **réserve** la place (la taille annoncée, d'un seul coup sous la ligne de l'organisation : deux envois simultanés ne peuvent pas dépasser le quota à eux deux), choisit lui-même la clé (`tenants/<organisation>/files/<document>`, jamais le nom du fichier) et signe l'adresse d'envoi. S3 refuse tout envoi d'une autre taille ou d'un autre type que ceux annoncés. À l'étape 3, le serveur lit la taille et le type **réels** de l'objet (HeadObject) : s'ils ne correspondent pas, l'objet est effacé et l'envoi refusé (`422 UPLOAD_INVALID`). Un envoi non finalisé n'est pas un document : il n'apparaît dans aucune liste et ne se télécharge pas. Répéter l'étape 3 est sans danger. La réservation dure 2 heures ; passé ce délai (`410 UPLOAD_EXPIRED`), il faut recommencer, et la place est rendue.
+
+| Route | Permission | Corps / paramètres | Réponse |
+| --- | --- | --- | --- |
+| `POST …/documents/upload/initiate` | `documents.upload`, e-mail vérifié | `name` (1 à 255 caractères, sans `/` ni `\`), `size` (entier, 1 octet à 5 Gio), `contentType` (facultatif, `type/sous-type` sans paramètre ; défaut `application/octet-stream`), `folderId` (facultatif) | `201` voir ci-dessus. 300/h par utilisateur. 50 envois en cours au plus par organisation (`429 TOO_MANY_PENDING_UPLOADS`) |
+| `POST …/documents/upload/complete` | `documents.upload` (auteur de l'envoi ou `documents.manage`) | `documentId` | `200 { document }` |
+| `GET …/documents` | `documents.read` | `folderId` (`root`, un dossier, ou absent : tous), `archived` (`true` : l'archive ; défaut `false`), `q` (recherche dans le nom), `limit` (1 à 100, défaut 50), `cursor` | `{ documents }`, du plus récent au plus ancien ; `meta.nextCursor` à repasser dans `cursor` (`null` : fin) |
+| `GET …/documents/:documentId` | `documents.read` | | `{ document }` : `id, name, contentType, sizeBytes, status, folderId, archived, archivedAt, createdAt, updatedAt, createdBy: { id, name }` |
+| `GET …/documents/:documentId/download` | `documents.download` | | `{ download: { url, expiresAt, filename, contentType, sizeBytes } }`. L'adresse est valable `DOWNLOAD_URL_TTL_SECONDS` (60 s par défaut) et force l'enregistrement du fichier : à redemander à chaque téléchargement. Une organisation suspendue ne télécharge pas ; un abonnement expiré n'empêche jamais de récupérer ses documents |
+| `PATCH …/documents/:documentId` | auteur du document (`documents.upload`) ou `documents.manage`, e-mail vérifié | `name` et/ou `folderId` (`null` : retour à la racine) | `{ document }`. Impossible sur un document archivé (`409 INVALID_STATE`) ou pas encore disponible |
+| `DELETE …/documents/:documentId` | auteur ou `documents.manage`, e-mail vérifié | | `200 { deleted: true }`. Suppression **logique** : le document disparaît et sa place est rendue tout de suite ; le fichier S3 est effacé après 7 jours (`maintenance:purge`) |
+| `POST …/documents/:documentId/archive` | `documents.archive`, e-mail vérifié | | `{ document }`. Voir « Archive » |
+| `POST …/documents/:documentId/restore` | `documents.archive`, e-mail vérifié | | `{ document }`. Remet le document dans le stockage de l'offre, s'il y a la place |
+| `GET …/usage` | `subscription.read` | | `{ usage: { storage: { limitBytes, usedBytes, reservedBytes, availableBytes }, archive: { status, limitBytes, usedBytes, availableBytes } ou null, documents: { available, archived } } }` |
+
+### Dossiers
+
+Des dossiers **logiques** (des lignes de la base : dans S3, tout est à plat). Un nom est unique dans son dossier parent, sans tenir compte de la casse. 8 niveaux au plus, 2 000 dossiers par organisation.
+
+| Route | Permission | Corps | Réponse |
+| --- | --- | --- | --- |
+| `GET …/folders` | `documents.read` | | `{ folders: [{ id, name, parentId, createdAt, updatedAt }] }`, à plat (le client reconstruit l'arbre avec `parentId`) |
+| `POST …/folders` | `folders.manage`, e-mail vérifié | `name`, `parentId` (facultatif) | `201 { folder }`. `409 NAME_ALREADY_USED` |
+| `PATCH …/folders/:folderId` | `folders.manage`, e-mail vérifié | `name` et/ou `parentId` (`null` : racine) | `{ folder }`. Jamais dans lui-même ni dans un de ses sous-dossiers |
+| `DELETE …/folders/:folderId` | `folders.manage`, e-mail vérifié | | `200`. Un dossier qui contient quelque chose est refusé : `409 FOLDER_NOT_EMPTY` (`details : { folders, documents }`) |
+
+### Quota et réservation
+
+Trois compteurs par organisation (`StorageUsage`) : `usedBytes` (documents disponibles et non archivés), `reservedBytes` (envois en cours) et `archiveUsedBytes` (documents archivés). Chaque changement est **une seule instruction SQL** qui vérifie la limite de l'abonnement et modifie le compteur en même temps ; une contrainte `CHECK` interdit tout compteur négatif. Refus : `403 STORAGE_QUOTA_EXCEEDED` avec `details : { limitBytes, usedBytes, reservedBytes, availableBytes, requestedBytes }`, ou `403 SUBSCRIPTION_INACTIVE`. Après une rétrogradation sous l'utilisé, rien n'est supprimé : les envois sont bloqués, la lecture et la suppression restent possibles.
+
+### Archive
+
+L'archive est un **stockage séparé** de celui de l'offre, avec son **propre abonnement** (acheté à part, attribué par le SUPER_ADMIN). Archiver un document le fait quitter le stockage de l'offre (qui retrouve sa place) et occupe l'espace d'archive : l'archive n'ajoute **rien** au stockage de l'offre, et le stockage de l'offre n'entame jamais l'archive.
+
+- Sans abonnement d'archive actif : `403 ARCHIVE_NOT_AVAILABLE`. Archive pleine : `403 ARCHIVE_QUOTA_EXCEEDED` (`details : { limitBytes, usedBytes, availableBytes, requestedBytes }`), et le document reste actif.
+- Un document archivé se télécharge et se supprime, mais ne se renomme ni ne se déplace (restaurez-le d'abord). Il est dans `GET …/documents?archived=true`.
+- Restaurer demande un abonnement d'offre actif et assez de place dans le stockage de l'offre (sinon `403 STORAGE_QUOTA_EXCEEDED`, et le document reste archivé).
+- Archive expirée, suspendue ou réduite sous l'utilisé : plus de nouvel archivage, mais rien n'est supprimé et les documents archivés restent téléchargeables.
 
 ## Codes d'erreur
 
@@ -99,6 +153,14 @@ Le lien de l'e-mail pointe vers `${APP_URL}/invitations/accept?token=...` : c'es
 | `SUBSCRIPTION_LIMIT_REACHED` | 403 | plus de place dans l'offre (`details`) |
 | `SUBSCRIPTION_INACTIVE` | 403 | abonnement suspendu, expiré ou annulé |
 | `FEATURE_NOT_AVAILABLE` | 403 | fonctionnalité hors de l'offre |
+| `STORAGE_QUOTA_EXCEEDED` | 403 | plus de place dans le stockage de l'offre (`details`) |
+| `ARCHIVE_NOT_AVAILABLE`, `ARCHIVE_QUOTA_EXCEEDED` | 403 | pas d'abonnement d'archive actif ; archive pleine (`details`) |
+| `DOCUMENT_NOT_FOUND`, `FOLDER_NOT_FOUND` | 404 | inexistant **ou** d'une autre organisation (même réponse) |
+| `FOLDER_NOT_EMPTY`, `NAME_ALREADY_USED`, `INVALID_STATE` | 409 | dossier plein ; nom déjà pris dans ce dossier ; opération impossible dans l'état actuel (document archivé, déjà archivé...) |
+| `UPLOAD_INVALID` | 409, 422 | 409 : le fichier n'est pas encore arrivé sur S3 (réessayez) ; 422 : sa taille ou son type ne correspondent pas à l'annonce, il est refusé et effacé |
+| `UPLOAD_EXPIRED` | 410 | la réservation de l'envoi a expiré : recommencez |
+| `TOO_MANY_PENDING_UPLOADS` | 429 | 50 envois déjà en cours dans l'organisation |
+| `STORAGE_UNAVAILABLE` | 503 | S3 ne répond pas ou n'est pas configuré (jamais de détail) |
 | `INTERNAL_SERVER_ERROR` | 500 | jamais de détail : voir `X-Request-Id` dans les journaux |
 
 ## Rôles et permissions
@@ -106,17 +168,25 @@ Le lien de l'e-mail pointe vers `${APP_URL}/invitations/accept?token=...` : c'es
 | Permission | OWNER | ADMIN | MEMBER |
 | --- | :-: | :-: | :-: |
 | `organization.read`, `members.read` | oui | oui | oui |
+| `documents.read`, `documents.upload`, `documents.download` | oui | oui | oui |
 | `members.invite`, `members.remove`, `invitations.read`, `invitations.manage`, `activity.read` | oui | oui | non |
+| `documents.manage`, `documents.archive`, `folders.manage` | oui | oui | non |
 | `organization.update`, `members.update_role`, `subscription.read` | oui | non | non |
 
-Règles qui dépendent de la personne visée, dans `member.service.ts` et `invitation.service.ts` : un ADMIN n'invite et ne retire que des MEMBER ; personne ne change le rôle du propriétaire ni ne le retire ; personne ne se retire soi-même par cette route. Le SUPER_ADMIN est un rôle de **plateforme**, sans effet sur les organisations : il n'ouvre l'accès à aucune d'elles.
+Un membre dépose et télécharge, et ne renomme, déplace ou supprime que **ses propres** documents (`documents.upload`) ; `documents.manage` ouvre ceux des autres. Règles qui dépendent de la personne visée, dans `member.service.ts` et `invitation.service.ts` : un ADMIN n'invite et ne retire que des MEMBER ; personne ne change le rôle du propriétaire ni ne le retire ; personne ne se retire soi-même par cette route. Le SUPER_ADMIN est un rôle de **plateforme**, sans effet sur les organisations : il n'ouvre l'accès à aucune d'elles.
 
 ## Offres
 
+Les prix sont en **francs CFA (XOF)**, sans centimes. HYPOTHÈSE à confirmer : chaque prix est **par mois** (`BILLING_PERIOD` dans `server/config/plans.ts`).
+
 | | Starter | Business | Professional | Enterprise |
 | --- | --- | --- | --- | --- |
-| Prix | gratuit | 5 € / mois | 12 € / mois | sur devis |
-| Stockage | 500 Mo | 20 Go | 100 Go | à définir |
+| Prix | 3 000 FCFA | 15 000 FCFA | 50 000 FCFA | sur devis |
+| Stockage actif | 100 Mo | 20 Go | 100 Go | à définir |
 | Utilisateurs | 2 | 5 | 15 | à définir |
 
-(1 Go = 1024 Mo.) Aucun paiement dans DocDoc : un SUPER_ADMIN attribue le plan. Les fonctionnalités de chaque offre sont dans `server/config/plans.ts`. Une invitation en attente occupe une place. Après une rétrogradation au-dessus de la limite, rien n'est supprimé : les nouvelles invitations sont bloquées et `overLimits.users` passe à `true`.
+**Lots d'utilisateurs** (s'ajoutent aux utilisateurs de l'offre, tant que l'offre est active) : **5 utilisateurs pour 5 000 FCFA**, **20 utilisateurs pour 18 000 FCFA**. Au-delà : sur devis (offre Enterprise ou limite personnalisée accordée par le SUPER_ADMIN). Les lots se cumulent ; l'API ne plafonne pas leur nombre, c'est le SUPER_ADMIN qui les attribue.
+
+**Archive** (abonnement séparé, stockage séparé) : un premier palier de **500 Mo**, ses prix et les paliers suivants ne sont **pas encore définis** (`price: null` dans `GET /plans`). Le SUPER_ADMIN peut attribuer une taille libre.
+
+(1 Go = 1024 Mo.) Aucun paiement dans DocDoc : un SUPER_ADMIN attribue l'offre, les lots et l'archive après avoir constaté le paiement (fonctions `assignDefaultPlan`, `grantSeatPack`, `cancelSeatPack`, `setArchiveSubscription` de `subscription.service.ts`, que les routes `/admin` appelleront). Starter est attribué automatiquement à toute nouvelle organisation. Les fonctionnalités de chaque offre sont dans `server/config/plans.ts`. Une invitation en attente occupe une place. Après une rétrogradation au-dessus de la limite, rien n'est supprimé : les nouvelles invitations et les nouveaux envois sont bloqués et `overLimits.users` passe à `true`.

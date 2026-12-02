@@ -1,0 +1,164 @@
+import { MAX_FOLDERS_PER_ORGANIZATION, MAX_FOLDER_DEPTH } from "@/server/config/storage";
+import { getDb, type Db, type Tx } from "@/server/db/client";
+import { AppError, errors } from "@/server/lib/errors";
+import { recordActivity } from "@/server/modules/audit/activity.service";
+import { assertOrganizationActive, requirePermission, type Membership } from "@/server/modules/permissions/authorization.service";
+
+/**
+ * Dossiers logiques. Ce sont des lignes de la base, pas des préfixes S3 : renommer ou déplacer un dossier ne touche
+ * jamais à S3, et un dossier ne peut jamais « sortir » de son organisation (chaque lecture filtre sur l'organisation
+ * de l'utilisateur, et le parent est vérifié dans cette même organisation).
+ */
+export interface FolderView {
+  id: string;
+  name: string;
+  parentId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const selectFolder = { id: true, name: true, parentId: true, createdAt: true, updatedAt: true } as const;
+
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "P2002";
+}
+
+const nameTaken = () => new AppError("NAME_ALREADY_USED", "Un dossier porte déjà ce nom à cet endroit.", 409);
+
+/** Le dossier de CETTE organisation, ou 404. Un dossier d'une autre organisation répond exactement comme un dossier inexistant. */
+export async function requireFolder(db: Db | Tx, organizationId: string, folderId: string): Promise<{ id: string; parentId: string | null; name: string }> {
+  const folder = await db.folder.findFirst({ where: { id: folderId, organizationId }, select: { id: true, parentId: true, name: true } });
+  if (!folder) throw errors.folderNotFound();
+  return folder;
+}
+
+/** Tous les dossiers de l'organisation, en mémoire (2 000 au plus) : le calcul de profondeur et de descendance y est trivial. */
+async function loadTree(db: Db | Tx, organizationId: string): Promise<Map<string, { id: string; parentId: string | null }>> {
+  const rows = await db.folder.findMany({ where: { organizationId }, select: { id: true, parentId: true } });
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+/** Le nombre de dossiers entre ce dossier et la racine, lui compris (un dossier à la racine : 1). */
+function depthOf(tree: Map<string, { id: string; parentId: string | null }>, folderId: string | null): number {
+  let depth = 0;
+  let cursor = folderId;
+  const seen = new Set<string>();
+  while (cursor) {
+    if (seen.has(cursor)) throw new AppError("INTERNAL_SERVER_ERROR", "Arborescence de dossiers corrompue.", 500);
+    seen.add(cursor);
+    depth++;
+    cursor = tree.get(cursor)?.parentId ?? null;
+  }
+  return depth;
+}
+
+/** La hauteur du sous-arbre d'un dossier : 1 s'il n'a pas d'enfant. */
+function heightOf(tree: Map<string, { id: string; parentId: string | null }>, folderId: string): number {
+  const children = new Map<string, string[]>();
+  for (const folder of tree.values()) {
+    if (folder.parentId) children.set(folder.parentId, [...(children.get(folder.parentId) ?? []), folder.id]);
+  }
+  const walk = (id: string): number => 1 + Math.max(0, ...(children.get(id) ?? []).map(walk));
+  return walk(folderId);
+}
+
+function isDescendant(tree: Map<string, { id: string; parentId: string | null }>, candidateId: string, ancestorId: string): boolean {
+  let cursor: string | null = candidateId;
+  const seen = new Set<string>();
+  while (cursor && !seen.has(cursor)) {
+    if (cursor === ancestorId) return true;
+    seen.add(cursor);
+    cursor = tree.get(cursor)?.parentId ?? null;
+  }
+  return false;
+}
+
+export async function listFolders(membership: Membership): Promise<FolderView[]> {
+  await requirePermission(membership, "documents.read");
+  return getDb().folder.findMany({ where: { organizationId: membership.organizationId }, orderBy: [{ name: "asc" }, { id: "asc" }], select: selectFolder });
+}
+
+export async function createFolder(membership: Membership, input: { name: string; parentId?: string | null }): Promise<FolderView> {
+  await requirePermission(membership, "folders.manage");
+  assertOrganizationActive(membership);
+  const db = getDb();
+  const parentId = input.parentId ?? null;
+
+  try {
+    return await db.$transaction(async (tx) => {
+      if (parentId) await requireFolder(tx, membership.organizationId, parentId);
+      const tree = await loadTree(tx, membership.organizationId);
+      if (tree.size >= MAX_FOLDERS_PER_ORGANIZATION) {
+        throw new AppError("INVALID_REQUEST", `Une organisation ne peut pas avoir plus de ${MAX_FOLDERS_PER_ORGANIZATION} dossiers.`, 400);
+      }
+      if (depthOf(tree, parentId) + 1 > MAX_FOLDER_DEPTH) {
+        throw new AppError("INVALID_REQUEST", `Les dossiers ne peuvent pas être imbriqués sur plus de ${MAX_FOLDER_DEPTH} niveaux.`, 400);
+      }
+      const folder = await tx.folder.create({ data: { organizationId: membership.organizationId, parentId, name: input.name, createdById: membership.userId }, select: selectFolder });
+      await recordActivity(tx, { action: "folder.created", organizationId: membership.organizationId, actorUserId: membership.userId, resourceType: "folder", resourceId: folder.id, metadata: { name: folder.name } });
+      return folder;
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) throw nameTaken();
+    throw error;
+  }
+}
+
+export async function updateFolder(membership: Membership, folderId: string, input: { name?: string; parentId?: string | null }): Promise<FolderView> {
+  await requirePermission(membership, "folders.manage");
+  assertOrganizationActive(membership);
+  const db = getDb();
+
+  try {
+    return await db.$transaction(async (tx) => {
+      const current = await requireFolder(tx, membership.organizationId, folderId);
+      const moving = input.parentId !== undefined && input.parentId !== current.parentId;
+
+      if (moving) {
+        const newParentId = input.parentId ?? null;
+        if (newParentId) await requireFolder(tx, membership.organizationId, newParentId);
+        const tree = await loadTree(tx, membership.organizationId);
+        if (newParentId && isDescendant(tree, newParentId, folderId)) {
+          throw new AppError("INVALID_REQUEST", "Un dossier ne peut pas être déplacé dans lui-même ni dans l'un de ses sous-dossiers.", 400);
+        }
+        if (depthOf(tree, newParentId) + heightOf(tree, folderId) > MAX_FOLDER_DEPTH) {
+          throw new AppError("INVALID_REQUEST", `Les dossiers ne peuvent pas être imbriqués sur plus de ${MAX_FOLDER_DEPTH} niveaux.`, 400);
+        }
+      }
+
+      const folder = await tx.folder.update({
+        where: { id: folderId },
+        data: { ...(input.name !== undefined && { name: input.name }), ...(moving && { parentId: input.parentId ?? null }) },
+        select: selectFolder,
+      });
+      if (input.name !== undefined && input.name !== current.name) {
+        await recordActivity(tx, { action: "folder.renamed", organizationId: membership.organizationId, actorUserId: membership.userId, resourceType: "folder", resourceId: folderId, metadata: { from: current.name, to: input.name } });
+      }
+      if (moving) {
+        await recordActivity(tx, { action: "folder.moved", organizationId: membership.organizationId, actorUserId: membership.userId, resourceType: "folder", resourceId: folderId, metadata: { name: folder.name } });
+      }
+      return folder;
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) throw nameTaken();
+    throw error;
+  }
+}
+
+/** Supprime un dossier VIDE. Les documents qu'il contient ne sont jamais supprimés avec lui : on refuse tant qu'il n'est pas vide. */
+export async function deleteFolder(membership: Membership, folderId: string): Promise<void> {
+  await requirePermission(membership, "folders.manage");
+  assertOrganizationActive(membership);
+  await getDb().$transaction(async (tx) => {
+    const folder = await requireFolder(tx, membership.organizationId, folderId);
+    const children = await tx.folder.count({ where: { organizationId: membership.organizationId, parentId: folderId } });
+    const documents = await tx.document.count({ where: { organizationId: membership.organizationId, folderId, status: { in: ["PENDING", "AVAILABLE"] } } });
+    if (children > 0 || documents > 0) {
+      throw new AppError("FOLDER_NOT_EMPTY", "Ce dossier n'est pas vide : déplacez ou supprimez d'abord son contenu.", 409, { details: { folders: children, documents } });
+    }
+    // Les documents supprimés (en attente d'effacement sur S3) ne retiennent pas le dossier.
+    await tx.document.updateMany({ where: { organizationId: membership.organizationId, folderId, status: "DELETED" }, data: { folderId: null } });
+    await tx.folder.delete({ where: { id: folderId } });
+    await recordActivity(tx, { action: "folder.deleted", organizationId: membership.organizationId, actorUserId: membership.userId, resourceType: "folder", resourceId: folderId, metadata: { name: folder.name } });
+  });
+}

@@ -22,6 +22,12 @@ export const PERMISSIONS = {
   "invitations.read": "Voir les invitations de l'organisation",
   "invitations.manage": "Renvoyer ou révoquer une invitation",
   "activity.read": "Consulter l'historique d'activité de l'organisation",
+  "documents.read": "Voir la liste et le détail des documents et des dossiers",
+  "documents.upload": "Téléverser des documents, et renommer, déplacer ou supprimer les siens",
+  "documents.download": "Télécharger des documents",
+  "documents.manage": "Renommer, déplacer et supprimer les documents des autres membres",
+  "documents.archive": "Archiver des documents et les restaurer",
+  "folders.manage": "Créer, renommer et supprimer des dossiers",
 } as const;
 
 export type PermissionKey = keyof typeof PERMISSIONS;
@@ -34,7 +40,7 @@ export const ROLES: Record<RoleKey, { name: string; description: string; permiss
   },
   ADMIN: {
     name: "Administrateur",
-    description: "Gère les membres et les invitations, consulte l'historique.",
+    description: "Gère les membres, les invitations et les documents, consulte l'historique.",
     permissions: [
       "organization.read",
       "members.read",
@@ -43,12 +49,18 @@ export const ROLES: Record<RoleKey, { name: string; description: string; permiss
       "invitations.read",
       "invitations.manage",
       "activity.read",
+      "documents.read",
+      "documents.upload",
+      "documents.download",
+      "documents.manage",
+      "documents.archive",
+      "folders.manage",
     ],
   },
   MEMBER: {
     name: "Membre",
-    description: "Participe à l'organisation selon ses permissions.",
-    permissions: ["organization.read", "members.read"],
+    description: "Dépose et télécharge des documents ; ne modifie que les siens.",
+    permissions: ["organization.read", "members.read", "documents.read", "documents.upload", "documents.download"],
   },
 };
 

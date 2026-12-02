@@ -204,7 +204,7 @@ describe("places disponibles (limite d'utilisateurs de l'offre)", () => {
     expect(blocked.body.error.code).toBe("SUBSCRIPTION_LIMIT_REACHED");
     const subscription = await owner.client.get(org(orgId, "/subscription"));
     expect(subscription.body.data.subscription.overLimits).toEqual({ users: true });
-    expect(subscription.body.data.subscription.seats).toEqual({ members: 3, pendingInvitations: 0, limit: 2 });
+    expect(subscription.body.data.subscription.seats).toEqual({ members: 3, pendingInvitations: 0, limit: 2, planSeats: 2, extraSeats: 0 });
   });
 });
 

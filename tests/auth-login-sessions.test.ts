@@ -45,14 +45,14 @@ describe("connexion", () => {
     const { sessionCookieName } = await import("@/server/http/session-cookie");
     const { resetEnvForTests } = await import("@/server/config/env");
     const before = { env: process.env["NODE_ENV"], url: process.env["APP_URL"] };
-    for (const [name, value] of Object.entries({ NODE_ENV: "production", APP_URL: "https://docdoc.codigone.com", MAIL_HOST: "h", MAIL_USER: "u", MAIL_PASSWORD: "p", MAIL_FROM: "f@x.fr" })) Reflect.set(process.env, name, value);
+    for (const [name, value] of Object.entries({ NODE_ENV: "production", APP_URL: "https://docdoc.codigone.com", MAIL_HOST: "h", MAIL_USER: "u", MAIL_PASSWORD: "p", MAIL_FROM: "f@x.fr", AWS_REGION: "eu-north-1", AWS_S3_BUCKET: "bucket-de-test" })) Reflect.set(process.env, name, value);
     resetEnvForTests();
     try {
       expect(sessionCookieName()).toBe("__Host-docdoc_session");
     } finally {
       Reflect.set(process.env, "NODE_ENV", before.env);
       process.env["APP_URL"] = before.url;
-      for (const name of ["MAIL_HOST", "MAIL_USER", "MAIL_PASSWORD", "MAIL_FROM"]) delete process.env[name];
+      for (const name of ["MAIL_HOST", "MAIL_USER", "MAIL_PASSWORD", "MAIL_FROM", "AWS_REGION", "AWS_S3_BUCKET"]) delete process.env[name];
       resetEnvForTests();
     }
     expect(sessionCookieName()).toBe("docdoc_session");

@@ -27,6 +27,19 @@ const schema = z
     /** Durée de validité d'une invitation, en jours. */
     INVITATION_TTL_DAYS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(30).default(7)),
 
+    /**
+     * Stockage des documents (Amazon S3). Les identifiants AWS (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) sont lus
+     * par le kit AWS lui-même, qui sait aussi prendre ceux du rôle IAM de la machine : ils ne passent pas par ici.
+     */
+    AWS_REGION: optionalString,
+    AWS_S3_BUCKET: optionalString,
+    AWS_ACCESS_KEY_ID: optionalString,
+    AWS_SECRET_ACCESS_KEY: optionalString,
+    /** Durée de validité de l'adresse d'envoi d'un document vers S3, en secondes. */
+    UPLOAD_URL_TTL_SECONDS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(60).max(3600).default(900)),
+    /** Durée de validité de l'adresse de téléchargement d'un document, en secondes : courte, on la redemande à chaque téléchargement. */
+    DOWNLOAD_URL_TTL_SECONDS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(10).max(600).default(60)),
+
     EMAIL_FROM: z.preprocess(emptyToUndefined, z.string().default("DocDoc")),
     MAIL_HOST: optionalString,
     MAIL_PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).max(65535).optional()),
@@ -42,6 +55,13 @@ const schema = z
         if (!env[name]) context.addIssue({ code: "custom", path: [name], message: `${name} est obligatoire en production` });
       }
       if (!env.APP_URL.startsWith("https://")) context.addIssue({ code: "custom", path: ["APP_URL"], message: "APP_URL doit être en https en production" });
+      for (const name of ["AWS_REGION", "AWS_S3_BUCKET"] as const) {
+        if (!env[name]) context.addIssue({ code: "custom", path: [name], message: `${name} est obligatoire en production (stockage des documents)` });
+      }
+    }
+    // Une clé d'accès sans son secret (ou l'inverse) est une erreur de copie : on la dit tout de suite.
+    if (Boolean(env.AWS_ACCESS_KEY_ID) !== Boolean(env.AWS_SECRET_ACCESS_KEY)) {
+      context.addIssue({ code: "custom", path: ["AWS_ACCESS_KEY_ID"], message: "AWS_ACCESS_KEY_ID et AWS_SECRET_ACCESS_KEY vont ensemble" });
     }
   });
 

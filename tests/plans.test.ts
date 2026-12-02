@@ -1,13 +1,14 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
-import { FEATURES, PLANS, PLAN_CONFIG_VERSION, isFeature } from "@/server/config/plans";
+import { ARCHIVE_TIERS, CURRENCY, FEATURES, PLANS, PLAN_CONFIG_VERSION, SEAT_PACKS, isFeature } from "@/server/config/plans";
 import { seedReferenceData } from "@/server/db/seed-reference";
 import { assertFeature, assertSeatAvailable, getEntitlements, hasFeature } from "@/server/modules/plans/entitlements.service";
+import { cancelSeatPack, setArchiveSubscription } from "@/server/modules/plans/subscription.service";
 import { clearPermissionCache } from "@/server/modules/permissions/authorization.service";
 
 import { ApiClient } from "./helpers/api-client";
 import { testDb } from "./helpers/db";
-import { addMember, createOrg, createUser, freshState, grantPlan, shutdown } from "./helpers/fixtures";
+import { addMember, createOrg, createUser, freshState, grantArchive, grantPlan, grantSeats, shutdown, uniqueEmail } from "./helpers/fixtures";
 
 beforeEach(async () => {
   await freshState();
@@ -20,13 +21,21 @@ const GIB = 1024 ** 3;
 
 describe("offres officielles", () => {
   it("la configuration reprend exactement le cahier des charges", () => {
-    expect(PLANS.STARTER).toMatchObject({ priceMonthlyCents: 0, storageLimitBytes: 500 * MIB, maxUsers: 2, features: ["BASIC_SHARING", "TEMPORARY_LINKS"] });
-    expect(PLANS.BUSINESS).toMatchObject({ priceMonthlyCents: 500, storageLimitBytes: 20 * GIB, maxUsers: 5 });
+    expect(PLANS.STARTER).toMatchObject({ price: 3_000, storageLimitBytes: 100 * MIB, maxUsers: 2, features: ["BASIC_SHARING", "TEMPORARY_LINKS"] });
+    expect(PLANS.BUSINESS).toMatchObject({ price: 15_000, storageLimitBytes: 20 * GIB, maxUsers: 5 });
     expect(PLANS.BUSINESS.features).toEqual(expect.arrayContaining(["PROTECTED_SHARING", "ACTIVITY_HISTORY"]));
-    expect(PLANS.PROFESSIONAL).toMatchObject({ priceMonthlyCents: 1200, storageLimitBytes: 100 * GIB, maxUsers: 15 });
+    expect(PLANS.PROFESSIONAL).toMatchObject({ price: 50_000, storageLimitBytes: 100 * GIB, maxUsers: 15 });
     expect(PLANS.PROFESSIONAL.features).toEqual(expect.arrayContaining(["ADVANCED_ACCESS_CONTROL", "STATISTICS"]));
-    expect(PLANS.ENTERPRISE).toMatchObject({ priceMonthlyCents: null, storageLimitBytes: null, maxUsers: null });
+    expect(PLANS.ENTERPRISE).toMatchObject({ price: null, storageLimitBytes: null, maxUsers: null });
     expect(PLANS.ENTERPRISE.features).toContain("TEAM_MANAGEMENT");
+  });
+
+  it("les lots d'utilisateurs et l'archive reprennent le plan commercial, en francs CFA", () => {
+    expect(CURRENCY).toBe("XOF");
+    expect(SEAT_PACKS.SEATS_5).toMatchObject({ seats: 5, price: 5_000 });
+    expect(SEAT_PACKS.SEATS_20).toMatchObject({ seats: 20, price: 18_000 });
+    expect(SEAT_PACKS.SEATS_20.price / SEAT_PACKS.SEATS_20.seats).toBeLessThan(SEAT_PACKS.SEATS_5.price / SEAT_PACKS.SEATS_5.seats); // le gros lot est moins cher par utilisateur
+    expect(ARCHIVE_TIERS.ARCHIVE_500MB).toMatchObject({ storageLimitBytes: 500 * MIB, price: null }); // les autres paliers et les prix ne sont pas encore décidés
   });
 
   it("chaque offre inclut celle du dessous (pas de fonctionnalité qui disparaît en montant)", () => {
@@ -50,7 +59,9 @@ describe("offres officielles", () => {
     const plans = await testDb().plan.findMany({ orderBy: { code: "asc" } });
     expect(plans.map((plan) => plan.code).sort()).toEqual(["BUSINESS", "ENTERPRISE", "PROFESSIONAL", "STARTER"]);
     for (const plan of plans) expect(plan.configVersion).toBe(PLAN_CONFIG_VERSION);
-    expect((await testDb().plan.findUniqueOrThrow({ where: { code: "STARTER" } })).storageLimitBytes).toBe(BigInt(500 * MIB));
+    const starter = await testDb().plan.findUniqueOrThrow({ where: { code: "STARTER" } });
+    expect(starter).toMatchObject({ storageLimitBytes: BigInt(100 * MIB), price: 3_000, currency: "XOF", maxUsers: 2 });
+    expect((await testDb().plan.findUniqueOrThrow({ where: { code: "ENTERPRISE" } })).price).toBeNull();
   });
 
   it("le seed se rejoue sans rien dupliquer ni toucher aux abonnements existants", async () => {
@@ -66,14 +77,22 @@ describe("offres officielles", () => {
 });
 
 describe("GET /plans", () => {
-  it("est public, ordonné du moins cher au plus cher, et ne montre que ce qui s'affiche", async () => {
+  it("est public, ordonné du moins cher au plus cher, avec les lots d'utilisateurs et l'archive, et ne montre que ce qui s'affiche", async () => {
     const response = await new ApiClient("198.51.100.220").get("/api/v1/plans");
     expect(response.status).toBe(200);
-    const plans = response.body.data.plans;
+    const { plans, seatPacks, archiveTiers, billingPeriod } = response.body.data;
     expect(plans.map((plan: { code: string }) => plan.code)).toEqual(["STARTER", "BUSINESS", "PROFESSIONAL", "ENTERPRISE"]);
-    expect(plans[0]).toEqual({ code: "STARTER", name: "Starter", priceMonthlyCents: 0, currency: "EUR", storageLimitBytes: 500 * MIB, maxUsers: 2, features: ["BASIC_SHARING", "TEMPORARY_LINKS"] });
-    expect(plans[3]).toMatchObject({ code: "ENTERPRISE", priceMonthlyCents: null, storageLimitBytes: null, maxUsers: null });
-    expect(JSON.stringify(plans)).not.toMatch(/configVersion|isActive|id"/);
+    expect(plans[0]).toEqual({ code: "STARTER", name: "Starter", price: 3_000, currency: "XOF", storageLimitBytes: 100 * MIB, maxUsers: 2, features: ["BASIC_SHARING", "TEMPORARY_LINKS"] });
+    expect(plans[1]).toMatchObject({ price: 15_000, storageLimitBytes: 20 * GIB, maxUsers: 5 });
+    expect(plans[2]).toMatchObject({ price: 50_000, storageLimitBytes: 100 * GIB, maxUsers: 15 });
+    expect(plans[3]).toMatchObject({ code: "ENTERPRISE", price: null, storageLimitBytes: null, maxUsers: null });
+    expect(seatPacks).toEqual([
+      { code: "SEATS_5", name: "Lot de 5 utilisateurs", seats: 5, price: 5_000, currency: "XOF" },
+      { code: "SEATS_20", name: "Lot de 20 utilisateurs", seats: 20, price: 18_000, currency: "XOF" },
+    ]);
+    expect(archiveTiers).toEqual([{ code: "ARCHIVE_500MB", name: "Archive 500 Mo", storageLimitBytes: 500 * MIB, price: null, currency: "XOF" }]);
+    expect(billingPeriod).toBe("MONTH");
+    expect(JSON.stringify(response.body.data)).not.toMatch(/configVersion|isActive|"id"/);
   });
 
   it("limite à 60 requêtes par minute par adresse IP", async () => {
@@ -95,7 +114,7 @@ describe("abonnement d'une organisation", () => {
 
     const view = await owner.client.get(`/api/v1/organizations/${orgId}/subscription`);
     expect(view.status).toBe(200);
-    expect(view.body.data.subscription).toMatchObject({ plan: { code: "BUSINESS", name: "Business" }, status: "ACTIVE", maxUsers: 5, storageLimitBytes: 20 * GIB, seats: { members: 3, pendingInvitations: 0, limit: 5 }, overLimits: { users: false } });
+    expect(view.body.data.subscription).toMatchObject({ plan: { code: "BUSINESS", name: "Business" }, status: "ACTIVE", maxUsers: 5, storageLimitBytes: 20 * GIB, seats: { members: 3, pendingInvitations: 0, limit: 5, planSeats: 5, extraSeats: 0 }, archive: null, overLimits: { users: false } });
     expect(JSON.stringify(view.body)).not.toMatch(/adminNotes|assignedById|virement|customLimits/); // les notes administratives ne sont jamais montrées
 
     for (const outsider of [admin, member]) expect((await outsider.client.get(`/api/v1/organizations/${orgId}/subscription`)).status).toBe(403);
@@ -166,7 +185,8 @@ describe("droits d'une organisation (entitlements)", () => {
   });
 
   it("compte les places : le dernier membre accepté remplit l'offre", () => {
-    const entitlements = { planCode: "STARTER", status: "ACTIVE" as const, isActive: true, storageLimitBytes: BigInt(1), maxUsers: 2, features: new Set<never>(), endsAt: null };
+    const noArchive = { status: "NONE" as const, isActive: false, storageLimitBytes: BigInt(0), tierCode: null, endsAt: null };
+    const entitlements = { planCode: "STARTER", status: "ACTIVE" as const, isActive: true, storageLimitBytes: BigInt(1), maxUsers: 2, baseUsers: 2, extraSeats: 0, features: new Set<never>(), endsAt: null, archive: noArchive };
     expect(() => assertSeatAvailable(entitlements, { total: 1, members: 1, pendingInvitations: 0 })).not.toThrow();
     expect(() => assertSeatAvailable(entitlements, { total: 2, members: 1, pendingInvitations: 1 })).toThrowError(/maximal d'utilisateurs/);
     expect(() => assertSeatAvailable(entitlements, { total: 3, members: 3, pendingInvitations: 0 })).toThrowError();
@@ -179,7 +199,143 @@ describe("historique des abonnements", () => {
     const orgId = await createOrg(owner);
     const history = await testDb().subscriptionHistory.findMany({ where: { organizationId: orgId } });
     expect(history).toHaveLength(1);
-    expect(history[0]!.next).toMatchObject({ plan: "STARTER", status: "ACTIVE", maxUsers: 2, storageLimitBytes: String(500 * MIB) });
+    expect(history[0]!.next).toMatchObject({ plan: "STARTER", status: "ACTIVE", maxUsers: 2, storageLimitBytes: String(100 * MIB) });
     expect(JSON.stringify(history)).not.toContain(owner.email);
+  });
+});
+
+describe("lots d'utilisateurs", () => {
+  async function org() {
+    const owner = await createUser();
+    const orgId = await createOrg(owner);
+    return { owner, orgId };
+  }
+  const invite = (owner: Awaited<ReturnType<typeof createUser>>, orgId: string) =>
+    owner.client.post(`/api/v1/organizations/${orgId}/invitations`, { email: uniqueEmail("invite"), role: "MEMBER" });
+
+  it("s'ajoutent aux utilisateurs de l'offre : Starter (2) plus un lot de 5 donne 7 places, pas une de plus", async () => {
+    const { owner, orgId } = await org();
+    await grantSeats(orgId, "SEATS_5");
+    const entitlements = await getEntitlements(orgId, testDb());
+    expect(entitlements).toMatchObject({ maxUsers: 7, baseUsers: 2, extraSeats: 5 });
+
+    const view = await owner.client.get(`/api/v1/organizations/${orgId}/subscription`);
+    expect(view.body.data.subscription.seats).toEqual({ members: 1, pendingInvitations: 0, limit: 7, planSeats: 2, extraSeats: 5 });
+
+    for (let i = 0; i < 6; i++) expect((await invite(owner, orgId)).status, `invitation ${i + 1}`).toBe(201); // le propriétaire occupe la première place
+    const refused = await invite(owner, orgId);
+    expect(refused.status).toBe(403);
+    expect(refused.body.error.code).toBe("SUBSCRIPTION_LIMIT_REACHED");
+    expect(refused.body.error.details).toMatchObject({ limit: 7 });
+  });
+
+  it("les deux lots se cumulent : 2 + 5 + 20 = 27", async () => {
+    const { orgId } = await org();
+    await grantSeats(orgId, "SEATS_5");
+    await grantSeats(orgId, "SEATS_20");
+    expect(await getEntitlements(orgId, testDb())).toMatchObject({ maxUsers: 27, baseUsers: 2, extraSeats: 25 });
+  });
+
+  it("un lot annulé, terminé ou pas encore commencé ne compte pas, et celui d'une autre organisation jamais", async () => {
+    const { orgId } = await org();
+    const other = await org();
+    await grantSeats(other.orgId, "SEATS_20");
+    await grantSeats(orgId, "SEATS_5", { endsAt: new Date(Date.now() - 1000), now: new Date(Date.now() - 86_400_000) }); // terminé
+    const future = await grantSeats(orgId, "SEATS_5", { now: new Date(Date.now() + 86_400_000) }); // pas encore commencé
+    const active = await grantSeats(orgId, "SEATS_5");
+    expect((await getEntitlements(orgId, testDb())).extraSeats).toBe(5);
+
+    await cancelSeatPack(testDb(), orgId, active, { changedById: null });
+    expect((await getEntitlements(orgId, testDb())).extraSeats).toBe(0);
+    // Annuler le lot d'une AUTRE organisation, ou un lot déjà annulé, ne marche pas.
+    await expect(cancelSeatPack(testDb(), other.orgId, future, { changedById: null })).rejects.toThrow();
+    await expect(cancelSeatPack(testDb(), orgId, active, { changedById: null })).rejects.toThrow();
+    expect((await getEntitlements(other.orgId, testDb())).extraSeats).toBe(20);
+  });
+
+  it("n'apportent rien quand l'abonnement de l'offre n'est pas actif", async () => {
+    const { orgId } = await org();
+    await grantSeats(orgId, "SEATS_20");
+    await grantPlan(orgId, "STARTER", { status: "SUSPENDED" });
+    const entitlements = await getEntitlements(orgId, testDb());
+    expect(entitlements.isActive).toBe(false);
+    expect(() => assertSeatAvailable(entitlements, { total: 0, members: 0, pendingInvitations: 0 })).toThrowError(/pas actif/);
+  });
+
+  it("annuler un lot ne retire aucun membre : le dépassement est signalé, seules les nouvelles invitations sont bloquées", async () => {
+    const { owner, orgId } = await org();
+    const grant = await grantSeats(orgId, "SEATS_5");
+    await addMember(owner, orgId, "MEMBER");
+    await addMember(owner, orgId, "MEMBER");
+    await addMember(owner, orgId, "MEMBER"); // 4 membres sur 7 places
+    await cancelSeatPack(testDb(), orgId, grant, { changedById: null });
+    const view = await owner.client.get(`/api/v1/organizations/${orgId}/subscription`);
+    expect(view.body.data.subscription).toMatchObject({ maxUsers: 2, overLimits: { users: true } });
+    expect(view.body.data.subscription.seats.members).toBe(4);
+    expect((await invite(owner, orgId)).status).toBe(403);
+  });
+
+  it("le prix et le nombre de places sont copiés au moment de l'attribution et gardés dans l'historique, sans donnée personnelle", async () => {
+    const { owner, orgId } = await org();
+    await grantSeats(orgId, "SEATS_20");
+    const grant = await testDb().seatPackGrant.findFirstOrThrow({ where: { organizationId: orgId } });
+    expect(grant).toMatchObject({ packCode: "SEATS_20", seats: 20, price: 18_000, status: "ACTIVE" });
+    const history = await testDb().subscriptionHistory.findMany({ where: { organizationId: orgId, kind: "SEATS" } });
+    expect(history).toHaveLength(1);
+    expect(history[0]!.next).toMatchObject({ pack: "SEATS_20", seats: 20, price: 18_000, currency: "XOF" });
+    expect(JSON.stringify(history)).not.toContain(owner.email);
+    // L'historique de l'offre garde sa ligne d'origine, à part.
+    expect(await testDb().subscriptionHistory.count({ where: { organizationId: orgId, kind: "PLAN" } })).toBe(1);
+  });
+});
+
+describe("abonnement d'archive", () => {
+  it("n'existe pas tant qu'on ne l'a pas acheté : aucun droit d'archive", async () => {
+    const owner = await createUser();
+    const orgId = await createOrg(owner);
+    const entitlements = await getEntitlements(orgId, testDb());
+    expect(entitlements.archive).toMatchObject({ status: "NONE", isActive: false });
+    expect(entitlements.archive.storageLimitBytes).toBe(BigInt(0));
+  });
+
+  it("est séparé du stockage de l'offre : le palier de 500 Mo n'ajoute rien aux 100 Mo de Starter", async () => {
+    const owner = await createUser();
+    const orgId = await createOrg(owner);
+    await grantArchive(orgId);
+    const entitlements = await getEntitlements(orgId, testDb());
+    expect(entitlements.storageLimitBytes).toBe(BigInt(100 * MIB));
+    expect(entitlements.archive).toMatchObject({ status: "ACTIVE", isActive: true, tierCode: "ARCHIVE_500MB" });
+    expect(entitlements.archive.storageLimitBytes).toBe(BigInt(500 * MIB));
+
+    const view = await owner.client.get(`/api/v1/organizations/${orgId}/subscription`);
+    expect(view.body.data.subscription.archive).toMatchObject({ status: "ACTIVE", tierCode: "ARCHIVE_500MB", storageLimitBytes: 500 * MIB });
+  });
+
+  it("accepte une taille libre au-delà des paliers, et s'arrête à sa date de fin", async () => {
+    const owner = await createUser();
+    const orgId = await createOrg(owner);
+    await grantArchive(orgId, { storageLimitBytes: BigInt(5) * BigInt(GIB) });
+    expect((await getEntitlements(orgId, testDb())).archive).toMatchObject({ isActive: true, tierCode: null, storageLimitBytes: BigInt(5) * BigInt(GIB) });
+    await grantArchive(orgId, { storageLimitBytes: BigInt(5) * BigInt(GIB), endsAt: new Date(Date.now() - 1000) });
+    expect((await getEntitlements(orgId, testDb())).archive).toMatchObject({ status: "EXPIRED", isActive: false });
+  });
+
+  it("garde l'historique de chaque changement (ancien et nouvel état) sans donnée personnelle", async () => {
+    const owner = await createUser();
+    const orgId = await createOrg(owner);
+    await grantArchive(orgId);
+    await grantArchive(orgId, { storageLimitBytes: BigInt(2) * BigInt(GIB) });
+    const history = await testDb().subscriptionHistory.findMany({ where: { organizationId: orgId, kind: "ARCHIVE" }, orderBy: { createdAt: "asc" } });
+    expect(history).toHaveLength(2);
+    expect(history[0]!.previous).toBeNull();
+    expect(history[1]!.previous).toMatchObject({ tier: "ARCHIVE_500MB", storageLimitBytes: String(500 * MIB) });
+    expect(history[1]!.next).toMatchObject({ tier: null, storageLimitBytes: String(2 * GIB) });
+    expect(JSON.stringify(history)).not.toContain(owner.email);
+  });
+
+  it("refuse une attribution sans palier ni taille", async () => {
+    const owner = await createUser();
+    const orgId = await createOrg(owner);
+    await expect(setArchiveSubscription(testDb(), orgId, { assignedById: null })).rejects.toThrow(/palier d'archive ou une taille/);
   });
 });

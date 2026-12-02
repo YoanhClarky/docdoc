@@ -33,7 +33,7 @@ describe("création d'une organisation", () => {
     const subscription = await db.subscription.findUniqueOrThrow({ where: { organizationId: created.id }, include: { plan: true } });
     expect(subscription.plan.code).toBe("STARTER");
     expect(subscription.status).toBe("ACTIVE");
-    expect(subscription.storageLimitBytes).toBe(BigInt(500 * 1024 * 1024));
+    expect(subscription.storageLimitBytes).toBe(BigInt(100 * 1024 * 1024)); // Starter : 100 Mo
     expect(subscription.maxUsers).toBe(2);
     expect([...subscription.features].sort()).toEqual(["BASIC_SHARING", "TEMPORARY_LINKS"]);
     expect(subscription.assignedById).toBeNull();
@@ -208,7 +208,9 @@ describe("rôles et permissions", () => {
   it("le OWNER a toutes les permissions, l'ADMIN une partie, le MEMBER le minimum", () => {
     expect(ROLES.OWNER.permissions).toHaveLength(Object.keys(PERMISSIONS).length);
     expect(ROLES.ADMIN.permissions.length).toBeLessThan(ROLES.OWNER.permissions.length);
-    expect(ROLES.MEMBER.permissions).toEqual(["organization.read", "members.read"]);
+    expect(ROLES.MEMBER.permissions).toEqual(["organization.read", "members.read", "documents.read", "documents.upload", "documents.download"]);
+    // le membre ne gère pas les documents des autres, n'archive pas, ne touche pas aux dossiers
+    for (const permission of ["documents.manage", "documents.archive", "folders.manage"] as const) expect(ROLES.MEMBER.permissions).not.toContain(permission);
     // ce qui touche à l'organisation, aux rôles et à l'abonnement n'est jamais à l'ADMIN
     for (const permission of ["organization.update", "members.update_role", "subscription.read"] as const) expect(ROLES.ADMIN.permissions).not.toContain(permission);
   });

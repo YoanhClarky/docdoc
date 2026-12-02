@@ -8,8 +8,8 @@
 //  - ce que Prisma ne sait pas exprimer (index unique partiel, déclencheur d'immutabilité) est écrit en SQL
 //    dans la migration correspondante.
 //
-// Cette première étape couvre l'authentification, les organisations, les rôles, les invitations et les plans.
-// Les documents, partages et dossiers viennent avec leurs modules.
+// Couvre l'authentification, les organisations, les rôles, les invitations, les offres (avec lots d'utilisateurs et
+// archive), les dossiers et les documents. Les partages viennent avec leur module.
 
 generator client {
   provider = "prisma-client"
@@ -101,6 +101,7 @@ model User {
   createdOrganizations Organization[]        @relation("OrganizationCreator")
   activities           ActivityLog[]
   adminAuditLogs       AdminAuditLog[]
+  documentsCreated     Document[]            @relation("DocumentCreator")
 }
 
 model Session {
@@ -203,6 +204,11 @@ model Organization {
   invitations         OrganizationInvitation[]
   subscription        Subscription?
   subscriptionHistory SubscriptionHistory[]
+  seatPacks           SeatPackGrant[]
+  archiveSubscription ArchiveSubscription?
+  folders             Folder[]
+  documents           Document[]
+  documentUploads     DocumentUpload[]
   storageUsage        StorageUsage?
   activities          ActivityLog[]
   sessions            Session[]
@@ -298,9 +304,9 @@ model Plan {
   code PlanCode @unique
   name String   @db.VarChar(60)
 
-  /// En centimes d'euro. null : sur devis. Aucun paiement n'est géré par DocDoc.
-  priceMonthlyCents Int?
-  currency          String   @default("EUR") @db.VarChar(3)
+  /// En francs CFA (nombre entier : le franc CFA n'a pas de centimes). null : sur devis. Aucun paiement n'est géré par DocDoc.
+  price             Int?
+  currency          String   @default("XOF") @db.VarChar(3)
   /// null : défini organisation par organisation (Enterprise).
   storageLimitBytes BigInt?
   maxUsers          Int?
@@ -347,6 +353,8 @@ model SubscriptionHistory {
   id String @id @default(uuid(7)) @db.Uuid
 
   organizationId String   @db.Uuid
+  /// Ce qui a changé : PLAN (l'offre), SEATS (un lot d'utilisateurs) ou ARCHIVE (l'abonnement d'archive).
+  kind           String   @default("PLAN") @db.VarChar(16)
   previous       Json?
   next           Json
   changedById    String?  @db.Uuid
@@ -360,12 +368,164 @@ model SubscriptionHistory {
 
 /// Consommation de stockage d'une organisation (les limites sont dans Subscription). Utilisée par le module documents.
 model StorageUsage {
-  organizationId String   @id @db.Uuid
-  usedBytes      BigInt   @default(0)
-  reservedBytes  BigInt   @default(0)
+  organizationId   String   @id @db.Uuid
+  /// Documents disponibles et non archivés : c'est ce qui compte contre le stockage de l'offre.
+  usedBytes        BigInt   @default(0)
+  /// Volume réservé par les envois en cours (la somme des DocumentUpload en attente).
+  reservedBytes    BigInt   @default(0)
+  /// Documents archivés : compte contre l'abonnement d'archive, jamais contre le stockage de l'offre.
+  archiveUsedBytes BigInt   @default(0)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+/// Un lot d'utilisateurs attribué à une organisation : ses places s'ajoutent à celles de l'offre. Le nombre de places
+/// et le prix sont copiés de la configuration au moment de l'attribution (ils ne bougent plus si la configuration change).
+model SeatPackGrant {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  organizationId String             @db.Uuid
+  packCode       String             @db.VarChar(20)
+  seats          Int
+  /// En francs CFA.
+  price          Int
+  status         SubscriptionStatus @default(ACTIVE)
+  startsAt       DateTime           @default(now()) @db.Timestamptz(3)
+  endsAt         DateTime?          @db.Timestamptz(3)
+
+  assignedById String?  @db.Uuid
+  adminNotes   String?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+}
+
+/// L'abonnement d'archive d'une organisation : un espace de stockage séparé de celui de l'offre, acheté à part.
+model ArchiveSubscription {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  organizationId    String             @unique @db.Uuid
+  /// Le palier acheté (ARCHIVE_500MB...), ou null pour une taille accordée librement par le SUPER_ADMIN.
+  tierCode          String?            @db.VarChar(20)
+  status            SubscriptionStatus @default(ACTIVE)
+  storageLimitBytes BigInt
+  startsAt          DateTime           @default(now()) @db.Timestamptz(3)
+  endsAt            DateTime?          @db.Timestamptz(3)
+
+  assignedById String?  @db.Uuid
+  adminNotes   String?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// ------------------------------------------------------------------ dossiers et documents
+
+enum DocumentStatus {
+  /// Un envoi est en cours ou n'a pas été finalisé : ce n'est pas encore un document disponible.
+  PENDING
+  AVAILABLE
+  /// Supprimé (suppression logique). Le fichier S3 est effacé après le délai de conservation.
+  DELETED
+}
+
+enum UploadStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
+/// Dossiers logiques (arborescence propre à l'organisation). Dans S3 il n'y a aucun dossier : tout est à plat sous
+/// tenants/<organisation>/files/.
+model Folder {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  organizationId String   @db.Uuid
+  parentId       String?  @db.Uuid
+  name           String   @db.VarChar(120)
+  createdById    String?  @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  parent       Folder?      @relation("FolderTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children     Folder[]     @relation("FolderTree")
+  documents    Document[]
+  // Un nom unique par dossier parent, sans tenir compte de la casse : index uniques partiels dans la migration.
+
+  @@index([organizationId, parentId])
+}
+
+model Document {
+  /// Un UUID aléatoire (v4) : la clé S3 est fabriquée avec lui AVANT l'insertion, et il ne doit rien révéler de l'ordre des envois.
+  id String @id @default(uuid(4)) @db.Uuid
+
+  organizationId String  @db.Uuid
+  folderId       String? @db.Uuid
+
+  /// Le nom affiché, tel que l'utilisateur l'a donné (nettoyé). Il n'entre jamais dans la clé S3.
+  name        String @db.VarChar(255)
+  contentType String @db.VarChar(127)
+  /// La taille DÉCLARÉE tant que l'envoi n'est pas finalisé, puis la taille RÉELLE de l'objet S3 (HeadObject).
+  sizeBytes   BigInt
+  /// La clé de l'objet S3, fabriquée par le serveur. Jamais envoyée au client.
+  storageKey  String @unique @db.VarChar(200)
+
+  status      DocumentStatus @default(PENDING)
+  createdById String?        @db.Uuid
+  createdAt   DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @db.Timestamptz(3)
+  availableAt DateTime?      @db.Timestamptz(3)
+
+  /// Renseigné quand le document est dans l'archive de l'organisation (stockage séparé).
+  archivedAt   DateTime? @db.Timestamptz(3)
+  archivedById String?   @db.Uuid
+
+  deletedAt   DateTime? @db.Timestamptz(3)
+  deletedById String?   @db.Uuid
+  /// À partir de quand le fichier S3 peut être effacé physiquement.
+  purgeAfter  DateTime? @db.Timestamptz(3)
+  purgedAt    DateTime? @db.Timestamptz(3)
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  folder       Folder?         @relation(fields: [folderId], references: [id], onDelete: Restrict)
+  createdBy    User?           @relation("DocumentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  upload       DocumentUpload?
+
+  @@index([organizationId, status, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([organizationId, folderId])
+  @@index([status, purgeAfter])
+}
+
+/// Un envoi de document vers S3 : de la demande (réservation de place, adresse signée) à la finalisation.
+model DocumentUpload {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  documentId     String  @unique @db.Uuid
+  organizationId String  @db.Uuid
+  userId         String? @db.Uuid
+
+  declaredSizeBytes   BigInt
+  declaredContentType String       @db.VarChar(127)
+  /// Le volume réservé dans StorageUsage.reservedBytes tant que l'envoi est en attente.
+  reservedBytes       BigInt
+  status              UploadStatus @default(PENDING)
+  /// Fin de la réservation : passé ce délai, l'envoi est abandonné et la place rendue.
+  expiresAt           DateTime     @db.Timestamptz(3)
+  completedAt         DateTime?    @db.Timestamptz(3)
+  failureReason       String?      @db.VarChar(64)
+  createdAt           DateTime     @default(now()) @db.Timestamptz(3)
+
+  document     Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@index([status, expiresAt])
 }
 
 // ------------------------------------------------------------------ historique et audit

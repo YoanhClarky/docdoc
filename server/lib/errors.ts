@@ -32,6 +32,18 @@ export type ErrorCode =
   | "SUBSCRIPTION_LIMIT_REACHED"
   | "SUBSCRIPTION_INACTIVE"
   | "FEATURE_NOT_AVAILABLE"
+  | "STORAGE_QUOTA_EXCEEDED"
+  | "STORAGE_UNAVAILABLE"
+  | "ARCHIVE_NOT_AVAILABLE"
+  | "ARCHIVE_QUOTA_EXCEEDED"
+  | "DOCUMENT_NOT_FOUND"
+  | "FOLDER_NOT_FOUND"
+  | "FOLDER_NOT_EMPTY"
+  | "NAME_ALREADY_USED"
+  | "INVALID_STATE"
+  | "UPLOAD_INVALID"
+  | "UPLOAD_EXPIRED"
+  | "TOO_MANY_PENDING_UPLOADS"
   | "NOT_FOUND"
   | "METHOD_NOT_ALLOWED"
   | "INTERNAL_SERVER_ERROR";
@@ -66,4 +78,7 @@ export const errors = {
   /** L'organisation n'existe pas OU l'utilisateur n'en est pas membre : même réponse dans les deux cas. */
   organizationNotFound: () => new AppError("ORGANIZATION_NOT_FOUND", "Organisation introuvable.", 404),
   invalidInvitation: () => new AppError("INVALID_INVITATION", "Cette invitation n'est pas valide.", 400),
+  /** Le document n'existe pas dans CETTE organisation (ou n'est pas encore disponible) : même réponse dans tous les cas. */
+  documentNotFound: () => new AppError("DOCUMENT_NOT_FOUND", "Document introuvable.", 404),
+  folderNotFound: () => new AppError("FOLDER_NOT_FOUND", "Dossier introuvable.", 404),
 };

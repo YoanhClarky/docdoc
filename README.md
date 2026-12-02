@@ -5,7 +5,7 @@ Plateforme SaaS multi-organisations de stockage et de partage de fichiers (`docd
 | | État |
 | --- | --- |
 | **Frontend** | Gabarit statique des écrans (connexion, inscription, tableau de bord, fichiers partagés, profil), pas encore branché sur l'API |
-| **Backend** | Modules 1 à 7 faits et testés : socle, base de données, authentification (avec codes par e-mail et double authentification), organisations, rôles et permissions, invitations, plans. À venir : SUPER_ADMIN (API), S3, documents, partages, historique consultable, e-mails d'abonnement, OpenAPI |
+| **Backend** | Fait et testé : socle, base de données, authentification (avec codes par e-mail et double authentification), organisations, rôles et permissions, invitations, offres en francs CFA (avec lots d'utilisateurs et abonnement d'archive), S3, documents, dossiers, quotas et archive. À venir : SUPER_ADMIN (API), partages, historique consultable, e-mails d'abonnement, OpenAPI |
 
 ## Démarrer
 
@@ -29,6 +29,7 @@ Détails, variables, déploiement sur un serveur Ubuntu avec PM2 et nginx : [doc
 
 ## Le backend en trois lignes
 
+- Les fichiers ne passent pas par le serveur : le navigateur les envoie à S3 par une adresse signée, le serveur réserve la place (une instruction SQL atomique) puis vérifie la taille réelle de l'objet.
 - `app/api/v1/**/route.ts` : HTTP seulement (valider, appeler un service, répondre). `server/modules/*` : les règles métier. `server/db` : accès aux données.
 - L'isolation entre organisations passe par un seul point (`requireMembership`) et est vérifiée par des tests qui tentent d'accéder aux données d'une autre organisation.
 - Rien de secret dans Git : `.env` est ignoré, `.env.example` n'a que des modèles. Les mots de passe sont en Argon2id, les jetons et codes en empreinte, les secrets TOTP chiffrés.
@@ -41,7 +42,8 @@ Détails, variables, déploiement sur un serveur Ubuntu avec PM2 et nginx : [doc
 | `npm run typecheck`, `lint`, `test` | contrôles |
 | `npm run db:create`, `db:migrate`, `db:deploy`, `db:seed`, `db:generate` | base de données (voir docs/DEPLOYMENT.md) |
 | `npm run admin:grant-super-admin -- --email ... --yes` | attribue le rôle SUPER_ADMIN, **sur le serveur** |
-| `npm run maintenance:purge` | supprime les sessions et codes périmés (tâche quotidienne) |
+| `npm run maintenance:purge` | tâche quotidienne : sessions et codes périmés, envois de documents abandonnés, fichiers supprimés effacés de S3 |
+| `npm run s3:check` | vérifie le vrai bucket S3 avec les identifiants du `.env` (écrit puis efface un objet de 5 octets), **à lancer par vous** |
 
 ## Le gabarit des écrans (frontend)
 

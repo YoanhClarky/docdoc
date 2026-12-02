@@ -1,27 +1,41 @@
 import { TOTP, Secret } from "otpauth";
 
+import type { SeatPackCode } from "@/server/config/plans";
 import type { PlanCode } from "@/server/generated/prisma/client";
 import { setEmailTransportForTests } from "@/server/modules/email/email.service";
 import { MemoryTransport } from "@/server/modules/email/transports";
+import { grantSeatPack, setArchiveSubscription, type ArchiveAssignment } from "@/server/modules/plans/subscription.service";
+import { setObjectStorageForTests } from "@/server/modules/storage/object-storage";
 
 import { ApiClient } from "./api-client";
 import { closeTestDb, resetDatabase, resetMemoryState, testDb } from "./db";
+import { MemoryObjectStorage } from "./memory-storage";
 
 /** La boîte aux lettres des tests : tous les e-mails « envoyés » y arrivent. */
 export const mailbox = new MemoryTransport();
 
 export const PASSWORD = "Correct-Horse-9!";
 
-/** À appeler dans beforeEach : base propre, compteurs à zéro, boîte vide. */
+export const MIB = 1024 ** 2;
+export const GIB = 1024 ** 3;
+
+let storage = new MemoryObjectStorage();
+/** Le faux S3 du test en cours (un neuf à chaque test). */
+export const memoryStorage = (): MemoryObjectStorage => storage;
+
+/** À appeler dans beforeEach : base propre, compteurs à zéro, boîte vide, faux S3 vide. */
 export async function freshState(): Promise<void> {
   await resetDatabase();
   resetMemoryState();
   mailbox.clear();
   setEmailTransportForTests(mailbox);
+  storage = new MemoryObjectStorage();
+  setObjectStorageForTests(storage);
 }
 
 export async function shutdown(): Promise<void> {
   setEmailTransportForTests(undefined);
+  setObjectStorageForTests(undefined);
   await closeTestDb();
 }
 
@@ -111,6 +125,42 @@ export async function grantPlan(organizationId: string, code: PlanCode, override
       features: overrides.features ?? plan.features,
     },
   });
+}
+
+/** Attribue un lot d'utilisateurs, comme le fera le SUPER_ADMIN (module 9). */
+export async function grantSeats(organizationId: string, code: SeatPackCode, options: { endsAt?: Date | null; now?: Date } = {}): Promise<string> {
+  return (await grantSeatPack(testDb(), organizationId, code, { assignedById: null, ...options })).id;
+}
+
+/** Attribue un abonnement d'archive (par défaut le palier de 500 Mo). */
+export async function grantArchive(organizationId: string, options: Partial<ArchiveAssignment> = {}): Promise<void> {
+  await setArchiveSubscription(testDb(), organizationId, { assignedById: null, ...(options.storageLimitBytes === undefined && !options.tierCode ? { tierCode: "ARCHIVE_500MB" as const } : {}), ...options });
+}
+
+export interface UploadedDocument {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  contentType: string;
+}
+
+/** Les trois étapes d'un envoi, comme le ferait le navigateur : initiate, envoi à l'adresse signée, complete. */
+export async function uploadDocument(
+  user: TestUser,
+  organizationId: string,
+  options: { name?: string; size?: number; contentType?: string; folderId?: string | null } = {},
+): Promise<UploadedDocument> {
+  const size = options.size ?? 1000;
+  const contentType = options.contentType ?? "application/pdf";
+  const name = options.name ?? "contrat.pdf";
+  const initiated = await user.client.post(`/api/v1/organizations/${organizationId}/documents/upload/initiate`, { name, size, contentType, ...(options.folderId !== undefined && { folderId: options.folderId }) });
+  if (initiated.status !== 201) throw new Error(`initiate : ${initiated.status} ${JSON.stringify(initiated.body)}`);
+  const put = memoryStorage().clientPut(initiated.body.data.upload.url, { size, contentType });
+  if (put.status !== 200) throw new Error(`envoi vers S3 refusé : ${put.status}`);
+  const completed = await user.client.post(`/api/v1/organizations/${organizationId}/documents/upload/complete`, { documentId: initiated.body.data.document.id });
+  if (completed.status !== 200) throw new Error(`complete : ${completed.status} ${JSON.stringify(completed.body)}`);
+  const document = completed.body.data.document;
+  return { id: document.id, name: document.name, sizeBytes: document.sizeBytes, contentType: document.contentType };
 }
 
 /** Ajoute à une organisation un nouvel utilisateur ADMIN ou MEMBER, par le vrai parcours : invitation, e-mail, acceptation. */

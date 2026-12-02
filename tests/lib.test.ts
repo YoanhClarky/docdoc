@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { resetEnvForTests } from "@/server/config/env";
+import { getEnv, resetEnvForTests } from "@/server/config/env";
 import { decryptSecret, encryptSecret, hmac, normalizeBackupCode, randomBackupCode, randomDigits, randomToken, safeEqual, sha256 } from "@/server/lib/crypto";
 import { assertAcceptablePassword, hashPassword, needsRehash, verifyPassword } from "@/server/lib/password";
 import { FailureTracker, RateLimiter, lockDurationSeconds } from "@/server/lib/rate-limit";
@@ -175,5 +175,65 @@ describe("texte et adresses", () => {
   it("retire de l'historique tout ce qui ressemble à un secret", () => {
     const safe = safeMetadata({ failures: 3, password: "x", newPassword: "y", token: "t", otpCode: "123456", apiKey: "k", sessionCookie: "c", passwordHash: "h", role: "ADMIN" });
     expect(safe).toEqual({ failures: 3, role: "ADMIN" });
+  });
+});
+
+describe("configuration du stockage (S3)", () => {
+  const MAIL = { MAIL_HOST: "h", MAIL_USER: "u", MAIL_PASSWORD: "p", MAIL_FROM: "f@x.fr" };
+
+  /** Lit la configuration avec ces variables, puis remet l'environnement des tests tel qu'il était. */
+  function withEnv(values: Record<string, string | undefined>, read: () => void): void {
+    const names = Object.keys(values);
+    const before = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+    for (const [name, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[name];
+      else Reflect.set(process.env, name, value);
+    }
+    resetEnvForTests();
+    try {
+      read();
+    } finally {
+      for (const [name, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[name];
+        else Reflect.set(process.env, name, value);
+      }
+      resetEnvForTests();
+    }
+  }
+
+  it("n'exige pas S3 en développement, mais le serveur de production refuse de démarrer sans bucket ni région (en nommant la variable, jamais sa valeur)", () => {
+    withEnv({ AWS_REGION: undefined, AWS_S3_BUCKET: undefined }, () => expect(() => getEnv()).not.toThrow());
+    withEnv({ NODE_ENV: "production", APP_URL: "https://docdoc.codigone.com", ...MAIL, AWS_REGION: undefined, AWS_S3_BUCKET: undefined }, () => {
+      expect(() => getEnv()).toThrowError(/AWS_REGION est obligatoire en production/);
+      expect(() => getEnv()).toThrowError(/AWS_S3_BUCKET est obligatoire en production/);
+    });
+    withEnv({ NODE_ENV: "production", APP_URL: "https://docdoc.codigone.com", ...MAIL, AWS_REGION: "eu-north-1", AWS_S3_BUCKET: "mon-bucket" }, () => expect(getEnv().AWS_S3_BUCKET).toBe("mon-bucket"));
+  });
+
+  it("refuse une clé d'accès sans son secret, ou l'inverse, sans jamais citer la valeur", () => {
+    withEnv({ AWS_ACCESS_KEY_ID: "AKIAFAKEFAKEFAKE1234", AWS_SECRET_ACCESS_KEY: undefined }, () => {
+      expect(() => getEnv()).toThrowError(/vont ensemble/);
+      try {
+        getEnv();
+      } catch (error) {
+        expect(String(error)).not.toContain("AKIAFAKEFAKEFAKE1234");
+      }
+    });
+    withEnv({ AWS_ACCESS_KEY_ID: undefined, AWS_SECRET_ACCESS_KEY: "secret-sans-sa-cle" }, () => expect(() => getEnv()).toThrowError(/vont ensemble/));
+    withEnv({ AWS_ACCESS_KEY_ID: "AKIAFAKEFAKEFAKE1234", AWS_SECRET_ACCESS_KEY: "secret" }, () => expect(() => getEnv()).not.toThrow());
+  });
+
+  it("borne la durée des adresses signées : 900 s à l'envoi et 60 s au téléchargement par défaut", () => {
+    withEnv({ UPLOAD_URL_TTL_SECONDS: undefined, DOWNLOAD_URL_TTL_SECONDS: undefined }, () => {
+      expect(getEnv().UPLOAD_URL_TTL_SECONDS).toBe(900);
+      expect(getEnv().DOWNLOAD_URL_TTL_SECONDS).toBe(60);
+    });
+    withEnv({ DOWNLOAD_URL_TTL_SECONDS: "120", UPLOAD_URL_TTL_SECONDS: "1800" }, () => {
+      expect(getEnv().DOWNLOAD_URL_TTL_SECONDS).toBe(120);
+      expect(getEnv().UPLOAD_URL_TTL_SECONDS).toBe(1800);
+    });
+    for (const [name, value] of [["DOWNLOAD_URL_TTL_SECONDS", "9"], ["DOWNLOAD_URL_TTL_SECONDS", "601"], ["UPLOAD_URL_TTL_SECONDS", "59"], ["UPLOAD_URL_TTL_SECONDS", "3601"], ["DOWNLOAD_URL_TTL_SECONDS", "abc"]] as const) {
+      withEnv({ [name]: value }, () => expect(() => getEnv(), `${name}=${value}`).toThrowError(new RegExp(name)));
+    }
   });
 });
