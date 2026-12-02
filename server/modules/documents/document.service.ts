@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 
 import { getEnv } from "@/server/config/env";
 import { DELETED_DOCUMENT_RETENTION_DAYS, MAX_PENDING_UPLOADS_PER_ORGANIZATION, UPLOAD_RESERVATION_SECONDS, documentKey, isKeyOfDocument } from "@/server/config/storage";
+import { type DocumentKind } from "@/lib/document-kinds";
 import { getDb, type Db, type Tx } from "@/server/db/client";
+import type { Prisma } from "@/server/generated/prisma/client";
 import { AppError, errors } from "@/server/lib/errors";
+import { escapeLike, sortKey } from "@/server/lib/text";
 import { logger } from "@/server/lib/logger";
 import { recordActivity } from "@/server/modules/audit/activity.service";
 import { assertOrganizationActive, can, requirePermission, type Membership } from "@/server/modules/permissions/authorization.service";
@@ -20,6 +23,8 @@ import {
 } from "@/server/modules/storage/quota.service";
 
 import { requireFolder } from "./folder.service";
+import { kindWhere } from "./kinds";
+import { visibleDocumentsWhere } from "./visibility";
 
 /**
  * Documents. Le fichier voyage directement entre le navigateur et S3 (adresses signées) ; ce service tient la base :
@@ -50,7 +55,7 @@ export interface DocumentView {
   createdBy: { id: string; name: string } | null;
 }
 
-const selectDocument = {
+export const selectDocument = {
   id: true,
   name: true,
   contentType: true,
@@ -66,7 +71,7 @@ const selectDocument = {
   createdBy: { select: { id: true, name: true } },
 } as const;
 
-type DocumentRow = {
+export type DocumentRow = {
   id: string;
   name: string;
   contentType: string;
@@ -83,7 +88,7 @@ type DocumentRow = {
 };
 
 /** Ce que voit le client : jamais la clé S3, jamais l'identifiant d'organisation (il le connaît déjà). */
-function toView(row: DocumentRow): DocumentView {
+export function toView(row: DocumentRow): DocumentView {
   // Un document supprimé n'est jamais montré : toutes les lectures le filtrent, ceci est le dernier filet.
   if (row.status === "DELETED") throw errors.documentNotFound();
   return {
@@ -122,7 +127,7 @@ function isForeignKeyViolation(error: unknown): boolean {
  * Le droit de modifier (renommer, déplacer, supprimer) un document : tout membre qui peut gérer les documents des autres
  * (documents.manage), ou son auteur (qui doit pouvoir téléverser).
  */
-async function assertCanModify(membership: Membership, document: { createdById: string | null }): Promise<void> {
+export async function assertCanModify(membership: Membership, document: { createdById: string | null }): Promise<void> {
   if (await can(membership, "documents.manage")) return;
   if (document.createdById === membership.userId && (await can(membership, "documents.upload"))) return;
   throw errors.forbidden();
@@ -168,7 +173,7 @@ export async function initiateUpload(
       }
 
       const document = await tx.document.create({
-        data: { id: documentId, organizationId, folderId, name: input.name, contentType: input.contentType, sizeBytes: size, storageKey: key, status: "PENDING", createdById: membership.userId },
+        data: { id: documentId, organizationId, folderId, name: input.name, sortName: sortKey(input.name), contentType: input.contentType, sizeBytes: size, storageKey: key, status: "PENDING", createdById: membership.userId },
         select: selectDocument,
       });
       await tx.documentUpload.create({
@@ -256,49 +261,69 @@ export async function completeUpload(membership: Membership, documentId: string,
 
 export interface ListedDocuments {
   documents: DocumentView[];
-  nextCursor: string | null;
+  page: number;
+  pageSize: number;
+  /** Le nombre de documents qui correspondent aux filtres, toutes pages confondues. */
+  total: number;
+  totalPages: number;
 }
 
-const encodeCursor = (row: { createdAt: Date; id: string }) => Buffer.from(`${row.createdAt.toISOString()}|${row.id}`).toString("base64url");
-
-function decodeCursor(cursor: string): { createdAt: Date; id: string } {
-  const [iso, id] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
-  const createdAt = new Date(iso ?? "");
-  if (!iso || !id || Number.isNaN(createdAt.getTime()) || !/^[0-9a-f-]{36}$/i.test(id)) throw errors.invalidRequest("Curseur de pagination invalide.");
-  return { createdAt, id };
+export interface ListQuery {
+  folderId?: string;
+  archived?: boolean;
+  q?: string;
+  kind?: DocumentKind;
+  uploadedBy?: string;
+  from?: string;
+  to?: string;
+  sort: "date" | "name" | "size";
+  order: "asc" | "desc";
+  page: number;
+  pageSize: number;
 }
 
-/** Dans une recherche, % et _ sont des caractères ordinaires : sans cela « % » trouverait tous les documents. */
-const escapeLike = (text: string) => text.replace(/[\\%_]/g, (char) => "\\" + char);
-
-export async function listDocuments(
-  membership: Membership,
-  query: { folderId?: string; archived?: boolean; q?: string; cursor?: string; limit: number },
-): Promise<ListedDocuments> {
+/**
+ * La liste paginée des documents DISPONIBLES de l'organisation, avec recherche dans le nom, filtres (dossier, archive, type, auteur,
+ * période) et tri (date, nom, taille). Toutes les conditions s'ajoutent à `organizationId` : aucun filtre ne peut sortir de
+ * l'organisation (un `uploadedBy` d'une autre organisation ne renvoie rien, comme un identifiant inconnu).
+ */
+export async function listDocuments(membership: Membership, query: ListQuery): Promise<ListedDocuments> {
   await requirePermission(membership, "documents.read");
-  const cursor = query.cursor ? decodeCursor(query.cursor) : null;
-  if (query.folderId && query.folderId !== "root") await requireFolder(getDb(), membership.organizationId, query.folderId);
+  const db = getDb();
+  if (query.folderId && query.folderId !== "root") await requireFolder(db, membership.organizationId, query.folderId);
 
-  const rows = await getDb().document.findMany({
-    where: {
-      organizationId: membership.organizationId,
-      status: "AVAILABLE", // un envoi non finalisé n'est pas un document disponible
-      archivedAt: query.archived ? { not: null } : null,
-      ...(query.folderId === "root" ? { folderId: null } : query.folderId ? { folderId: query.folderId } : {}),
-      ...(query.q ? { name: { contains: escapeLike(query.q), mode: "insensitive" as const } } : {}),
-      ...(cursor ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] } : {}),
-    },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: query.limit + 1,
-    select: selectDocument,
-  });
-  const page = rows.slice(0, query.limit);
-  return { documents: page.map(toView), nextCursor: rows.length > query.limit ? encodeCursor(page[page.length - 1]!) : null };
+  const where: Prisma.DocumentWhereInput = {
+    organizationId: membership.organizationId,
+    status: "AVAILABLE", // un envoi non finalisé n'est pas un document disponible
+    archivedAt: query.archived ? { not: null } : null,
+    ...(query.folderId === "root" ? { folderId: null } : query.folderId ? { folderId: query.folderId } : {}),
+    ...(query.q ? { name: { contains: escapeLike(query.q), mode: "insensitive" as const } } : {}),
+    ...(query.uploadedBy ? { createdById: query.uploadedBy } : {}),
+    ...(query.from || query.to ? { createdAt: { ...(query.from ? { gte: new Date(query.from) } : {}), ...(query.to ? { lte: new Date(query.to) } : {}) } } : {}),
+    // Chaque règle dans son propre `AND` : leurs `OR` internes ne se mélangent jamais.
+    AND: [await visibleDocumentsWhere(membership), ...(query.kind ? [kindWhere(query.kind)] : [])],
+  };
+
+  // Chaque tri se termine par `id` : deux documents qui ont la même valeur ne changent jamais de place d'une page à l'autre.
+  const direction = query.order;
+  const orderBy: Prisma.DocumentOrderByWithRelationInput[] =
+    query.sort === "name"
+      ? [{ sortName: direction }, { id: direction }]
+      : query.sort === "size"
+        ? [{ sizeBytes: direction }, { createdAt: "desc" }, { id: "desc" }]
+        : [{ createdAt: direction }, { id: direction }];
+
+  const total = await db.document.count({ where });
+  const rows = await db.document.findMany({ where, orderBy, skip: (query.page - 1) * query.pageSize, take: query.pageSize, select: selectDocument });
+  return { documents: rows.map(toView), page: query.page, pageSize: query.pageSize, total, totalPages: Math.max(1, Math.ceil(total / query.pageSize)) };
 }
 
 /** Un document disponible de CETTE organisation, ou 404. Un envoi en cours n'est visible que de son auteur et de ceux qui gèrent les documents. */
-async function findVisibleDocument(membership: Membership, documentId: string, db: Db | Tx = getDb()): Promise<DocumentRow> {
-  const row = await db.document.findFirst({ where: { id: documentId, organizationId: membership.organizationId, status: { in: ["AVAILABLE", "PENDING"] } }, select: selectDocument });
+export async function findVisibleDocument(membership: Membership, documentId: string, db: Db | Tx = getDb()): Promise<DocumentRow> {
+  const row = await db.document.findFirst({
+    where: { id: documentId, organizationId: membership.organizationId, status: { in: ["AVAILABLE", "PENDING"] }, AND: [await visibleDocumentsWhere(membership)] },
+    select: selectDocument,
+  });
   if (!row) throw errors.documentNotFound();
   if (row.status === "PENDING") {
     const mayLook = row.createdById === membership.userId || (await can(membership, "documents.manage"));
@@ -317,7 +342,10 @@ export async function downloadDocument(membership: Membership, documentId: strin
   // Une organisation suspendue ne sert plus de fichiers. Un abonnement expiré, lui, ne retient jamais les documents en otage : on peut toujours les récupérer.
   assertOrganizationActive(membership);
 
-  const row = await getDb().document.findFirst({ where: { id: documentId, organizationId: membership.organizationId, status: "AVAILABLE" }, select: selectDocument });
+  const row = await getDb().document.findFirst({
+    where: { id: documentId, organizationId: membership.organizationId, status: "AVAILABLE", AND: [await visibleDocumentsWhere(membership)] },
+    select: selectDocument,
+  });
   if (!row) throw errors.documentNotFound();
 
   const signed = await getObjectStorage().presignDownload({ key: keyOf(row), filename: row.name, expiresInSeconds: getEnv().DOWNLOAD_URL_TTL_SECONDS });
@@ -345,7 +373,7 @@ export async function updateDocument(membership: Membership, documentId: string,
       // `where` rappelle l'organisation et l'état : même en cas de course avec une suppression, on ne modifie jamais autre chose.
       const changed = await tx.document.updateMany({
         where: { id: documentId, organizationId: membership.organizationId, status: "AVAILABLE", archivedAt: null },
-        data: { ...(renaming && { name: input.name }), ...(moving && { folderId: input.folderId ?? null }) },
+        data: { ...(renaming && { name: input.name, sortName: sortKey(input.name!) }), ...(moving && { folderId: input.folderId ?? null }) },
       });
       if (changed.count === 0) throw errors.documentNotFound();
       if (renaming) {

@@ -78,7 +78,7 @@ Rôles d'organisation (table `Role`) : `OWNER`, `ADMIN`, `MEMBER`. Les permissio
 
 ## 6. Données (ce qui est créé dans cette phase)
 
-`User`, `Session`, `OneTimeCode` (vérification d'e-mail et mot de passe oublié), `TwoFactorChallenge`, `TwoFactorBackupCode`, `Organization`, `Role`, `Permission`, `RolePermission`, `OrganizationMember`, `OrganizationInvitation`, `Plan`, `Subscription`, `SubscriptionHistory`, `SeatPackGrant` (lots d'utilisateurs), `ArchiveSubscription`, `StorageUsage`, `Folder`, `Document`, `DocumentUpload`, `ActivityLog`, `AdminAuditLog`.
+`User`, `Session`, `OneTimeCode` (vérification d'e-mail et mot de passe oublié), `TwoFactorChallenge`, `TwoFactorBackupCode`, `Organization`, `Role`, `Permission`, `RolePermission`, `OrganizationMember`, `OrganizationInvitation`, `Plan`, `Subscription`, `SubscriptionHistory`, `SeatPackGrant` (lots d'utilisateurs), `ArchiveSubscription`, `StorageUsage`, `Folder`, `Document`, `DocumentUpload`, `DocumentShare` (partage d'un document avec un membre), `Notification` (dans l'application), `ActivityLog`, `AdminAuditLog`.
 
 Écarts assumés avec la liste du §13, pour éviter les doublons inutiles :
 
@@ -101,6 +101,16 @@ Identifiants : UUID v7 (colonne `uuid`), sauf `Document` : UUID v4 aléatoire, c
 **L'archive est un espace séparé, avec son propre abonnement.** Trois compteurs : `usedBytes` (stockage de l'offre), `reservedBytes` (envois en cours, imputés à l'offre) et `archiveUsedBytes` (archive). Archiver déplace un document de l'un à l'autre dans une seule transaction (`tryMoveToArchive` vérifie l'archive, `tryRestoreFromArchive` vérifie l'offre) : l'archive n'ajoute rien à l'offre et inversement. L'archive est un état du document (`archivedAt`), pas un déplacement d'objet S3 : la clé ne change jamais.
 
 **Offres, lots et archive** (`server/config/plans.ts`, version de configuration 2). Trois achats indépendants, attribués par le SUPER_ADMIN après paiement hors plateforme : une offre (Starter 3 000, Business 15 000, Professional 50 000 FCFA, Enterprise sur devis), des lots d'utilisateurs (+5 pour 5 000, +20 pour 18 000 FCFA, qui s'ajoutent aux utilisateurs de l'offre), un abonnement d'archive. Tout passe par `getEntitlements` : `maxUsers` = utilisateurs de l'offre + lots actifs.
+
+## 6 ter. Partage, visibilité et notifications
+
+**Un document est privé tant qu'il n'est pas partagé.** `visibleDocumentsWhere` (`server/modules/documents/visibility.ts`) est la seule définition : le propriétaire et les administrateurs (`documents.manage`) voient tous les documents de l'organisation, un membre simple voit les siens et ceux qu'on a partagés avec lui. Liste, détail et téléchargement l'ajoutent à leur condition dans un `AND` (jamais mélangée à un `OR` voisin) ; un document hors de cette règle répond 404, comme un document inexistant. Sans cette règle le partage ne servirait à rien : tout le monde verrait déjà tout.
+
+**Partager** (`server/modules/shares/share.service.ts`) crée un `DocumentShare` par destinataire (un seul par document et destinataire, contrainte d'unicité) et sa `Notification` dans la même transaction. Le destinataire doit être un membre actif de CETTE organisation, vérifié en base ; tout identifiant qui ne l'est pas donne la même réponse. Un partage donne voir et télécharger, rien d'autre. Retirer un membre de l'organisation supprime ses partages ; supprimer un document les masque.
+
+**Notifications** (`server/modules/notifications`) : une ligne par personne, avec les mots à afficher copiés au moment de l'événement (le nom du document, de la personne), jamais de clé S3. La liste ne montre que celles de la personne et des organisations dont elle est encore membre ; `unreadCount` alimente la pastille de la cloche, que l'écran relit toutes les 30 secondes.
+
+**Liste des documents** : pagination par page (`page`, `pageSize`, total calculé par le serveur), recherche, filtres (type, auteur, période) et tri. Le tri par nom utilise `Document.sortName` (sans accents ni majuscules, nombres complétés de zéros), calculé par le code à la création et au renommage : l'ordre est le même sur toutes les machines, quelle que soit la collation de PostgreSQL. Les types de fichiers sont définis une seule fois (`lib/document-kinds.ts`) et servent à l'écran comme au filtre du serveur ; un test vérifie que les deux donnent le même classement sur la vraie base.
 
 ## 7. Risques identifiés et réponse
 

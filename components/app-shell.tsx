@@ -6,8 +6,9 @@ import { useEffect, useRef, useState } from "react";
 
 import { formatBytes, planLabel } from "@/lib/api";
 
-import { BellIcon, CloseIcon, FolderSharedIcon, HelpIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon } from "./icons";
+import { CloseIcon, FolderSharedIcon, HelpIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon } from "./icons";
 import { LogoMark } from "./logo";
+import { NotificationBell } from "./notification-bell";
 import { useSession } from "./session-provider";
 import { Avatar } from "./ui";
 
@@ -89,9 +90,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button type="button" aria-label="Aide" className="grid size-10 place-items-center rounded-full sm:size-12 text-ink-2 hover:bg-hover max-sm:hidden">
             <HelpIcon />
           </button>
-          <button type="button" aria-label="Notifications" className="grid size-10 place-items-center rounded-full sm:size-12 text-ink-2 hover:bg-hover">
-            <BellIcon />
-          </button>
+          {user ? <NotificationBell /> : null}
           <Link href="/profile" aria-label={user ? `Profil de ${user.name}` : "Profil"} className="ml-1 grid size-10 place-items-center rounded-full sm:size-12 hover:bg-hover">
             <Avatar initials={user?.initials ?? "…"} />
           </Link>

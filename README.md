@@ -4,7 +4,7 @@ Plateforme SaaS multi-organisations de stockage et de partage de fichiers (`docd
 
 | | État |
 | --- | --- |
-| **Frontend** | **Connexion et tableau de bord branchés sur l'API** : envoyer (vers S3, avec progression), lister, rechercher, télécharger, renommer et supprimer des fichiers, espace utilisé, déconnexion. L'inscription, les fichiers partagés et le profil restent des gabarits statiques |
+| **Frontend** | **Connexion, tableau de bord et « Partagés avec moi » branchés sur l'API** : envoyer (vers S3, avec progression), lister avec recherche, filtres (type, auteur, période), tri et pagination, télécharger, renommer, supprimer, **partager avec un ou plusieurs membres**, cloche de **notifications** dans l'application, espace utilisé, déconnexion. L'inscription et le profil restent des gabarits statiques |
 | **Backend** | Fait et testé : socle, base de données, authentification (avec codes par e-mail et double authentification), organisations, rôles et permissions, invitations, offres en francs CFA (avec lots d'utilisateurs et abonnement d'archive), S3, documents, dossiers, quotas et archive. À venir : SUPER_ADMIN (API), partages, historique consultable, e-mails d'abonnement, OpenAPI |
 
 ## Démarrer
@@ -18,7 +18,7 @@ npm run dev                   # http://localhost:3000
 npm test                      # sur la base docdoc_test
 ```
 
-**Essayer l'application** : `npm run dev:create-account` crée le compte `camille.martin@exemple.fr` (mot de passe `Docdoc-Demo-2026!`, tous deux fictifs), avec une organisation Starter. Connectez-vous sur `/login`. Le navigateur envoie les fichiers directement à S3 : il faut un bucket réglé comme dans [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (CORS avec `http://localhost:3000` comme origine), et `npm run s3:check` pour le vérifier. Ouvrez le site à l'adresse de `APP_URL` (`localhost`, pas `127.0.0.1`) : l'origine des requêtes est contrôlée.
+**Essayer l'application** : `npm run dev:create-account` crée le compte `camille.martin@exemple.fr` (mot de passe `Docdoc-Demo-2026!`), propriétaire (OWNER, l'administrateur du tenant) de l'organisation « Atelier Démo » en offre Starter, et un second utilisateur fictif, simple membre, dans la même organisation : `alex.moreau@exemple.fr` (mot de passe `Docdoc-Alex-2026!`), pour essayer le partage et les notifications (tout est fictif). Connectez-vous sur `/login`. Le navigateur envoie les fichiers directement à S3 : il faut un bucket réglé comme dans [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (CORS avec `http://localhost:3000` comme origine), et `npm run s3:check` pour le vérifier. Ouvrez le site à l'adresse de `APP_URL` (`localhost`, pas `127.0.0.1`) : l'origine des requêtes est contrôlée.
 
 Détails, variables, déploiement sur un serveur Ubuntu avec PM2 et nginx : [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 

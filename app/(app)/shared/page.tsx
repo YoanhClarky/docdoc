@@ -1,14 +1,10 @@
 import type { Metadata } from "next";
 
-import { SharedFilesTable } from "@/components/shared-files-table";
-import { sharedWithMe } from "@/lib/data";
+import { SharedWithMe } from "@/components/shared-with-me";
 
 export const metadata: Metadata = { title: "Partagés avec moi" };
 
+/** La page reste statique ; la liste des fichiers partagés est chargée par le navigateur, depuis l'API (voir le composant). */
 export default function SharedPage() {
-  return (
-    <div className="px-4 py-6 sm:px-6 lg:px-12 lg:py-8">
-      <SharedFilesTable files={sharedWithMe} />
-    </div>
-  );
+  return <SharedWithMe />;
 }

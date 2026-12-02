@@ -6,15 +6,16 @@ import { requireMembership } from "@/server/modules/permissions/authorization.se
 
 /**
  * GET /api/v1/organizations/:id/documents : les documents disponibles de l'organisation (jamais un envoi non finalisé).
- * Filtres : folderId (« root », un dossier, ou absent pour tous), archived (true : l'archive), q (recherche dans le nom).
- * Pagination par curseur : `meta.nextCursor` à repasser dans `cursor`.
+ * Recherche : q (dans le nom). Filtres : folderId (« root », un dossier, ou absent pour tous), archived (true : l'archive), kind (type de
+ * fichier), uploadedBy (auteur de l'envoi), from et to (période d'ajout). Tri : sort (date, name, size) et order (asc, desc).
+ * Pagination : page (à partir de 1) et pageSize ; `meta` donne page, pageSize, total et totalPages.
  */
 export const GET = sessionRoute({
   params: organizationParamsSchema,
   query: listDocumentsQuerySchema,
   limits: ({ auth }) => [{ name: "list-documents", key: auth.user.id, limit: 600, windowSeconds: 600 }],
   handler: async ({ auth, params, query }) => {
-    const { documents, nextCursor } = await listDocuments(await requireMembership(auth, params.id), query);
-    return ok({ documents }, { meta: { nextCursor } });
+    const { documents, page, pageSize, total, totalPages } = await listDocuments(await requireMembership(auth, params.id), query);
+    return ok({ documents }, { meta: { page, pageSize, total, totalPages } });
   },
 });

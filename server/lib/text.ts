@@ -13,6 +13,20 @@ export function cleanName(name: string): string {
     .trim();
 }
 
+/**
+ * La clé de tri d'un nom de fichier : sans accents, en minuscules, et chaque nombre complété de zéros pour que « fichier2 » vienne avant
+ * « fichier10 » (tri « naturel »). Stockée dans Document.sortName : la base trie sur cette colonne, partout pareil quelle que soit la
+ * collation de PostgreSQL (qui change d'une machine à l'autre).
+ */
+export function sortKey(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/\d+/g, (digits) => digits.padStart(12, "0"))
+    .slice(0, 255);
+}
+
 /** Un identifiant lisible tiré d'un nom : « Société Générale & Fils » devient « societe-generale-fils ». */
 export function slugify(name: string): string {
   return name
@@ -30,3 +44,6 @@ export function maskEmail(email: string): string {
   const [local = "", domain = ""] = email.split("@");
   return `${local.slice(0, 2)}${"*".repeat(Math.max(2, local.length - 2))}@${domain}`;
 }
+
+/** Dans une recherche, % et _ sont des caractères ordinaires : sans cela « % » trouverait tous les documents. */
+export const escapeLike = (text: string): string => text.replace(/[\\%_]/g, (char) => "\\" + char);

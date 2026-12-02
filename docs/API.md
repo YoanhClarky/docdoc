@@ -95,7 +95,7 @@ Le fichier ne passe **jamais** par l'API : il voyage directement entre le naviga
 | --- | --- | --- | --- |
 | `POST …/documents/upload/initiate` | `documents.upload`, e-mail vérifié | `name` (1 à 255 caractères, sans `/` ni `\`), `size` (entier, 1 octet à 5 Gio), `contentType` (facultatif, `type/sous-type` sans paramètre ; défaut `application/octet-stream`), `folderId` (facultatif) | `201` voir ci-dessus. 300/h par utilisateur. 50 envois en cours au plus par organisation (`429 TOO_MANY_PENDING_UPLOADS`) |
 | `POST …/documents/upload/complete` | `documents.upload` (auteur de l'envoi ou `documents.manage`) | `documentId` | `200 { document }` |
-| `GET …/documents` | `documents.read` | `folderId` (`root`, un dossier, ou absent : tous), `archived` (`true` : l'archive ; défaut `false`), `q` (recherche dans le nom), `limit` (1 à 100, défaut 50), `cursor` | `{ documents }`, du plus récent au plus ancien ; `meta.nextCursor` à repasser dans `cursor` (`null` : fin) |
+| `GET …/documents` | `documents.read` | **Recherche** `q` (dans le nom). **Filtres** : `folderId` (`root`, un dossier, ou absent : tous), `archived` (`true` : l'archive), `kind` (`pdf`, `image`, `video`, `audio`, `spreadsheet`, `document`, `text`, `archive`, `other`), `uploadedBy` (identifiant de l'auteur de l'envoi), `from` et `to` (période d'ajout, dates ISO 8601, bornes incluses). **Tri** : `sort` (`date` par défaut, `name`, `size`) et `order` (`desc` par défaut, `asc`). **Pagination** : `page` (à partir de 1), `pageSize` (1 à 100, 25 par défaut) | `{ documents }` ; `meta : { page, pageSize, total, totalPages }`. Une page au-delà de la dernière renvoie une liste vide avec le vrai `total`. Le tri par nom ignore les accents et la casse et range « fichier2 » avant « fichier10 » ; chaque tri se termine par l'identifiant, donc aucun document ne change de page d'une requête à l'autre. Un paramètre inconnu (l'ancien `limit`, `cursor`...) est refusé (`422`) |
 | `GET …/documents/:documentId` | `documents.read` | | `{ document }` : `id, name, contentType, sizeBytes, status, folderId, archived, archivedAt, createdAt, updatedAt, createdBy: { id, name }` |
 | `GET …/documents/:documentId/download` | `documents.download` | | `{ download: { url, expiresAt, filename, contentType, sizeBytes } }`. L'adresse est valable `DOWNLOAD_URL_TTL_SECONDS` (60 s par défaut) et force l'enregistrement du fichier : à redemander à chaque téléchargement. Une organisation suspendue ne télécharge pas ; un abonnement expiré n'empêche jamais de récupérer ses documents |
 | `PATCH …/documents/:documentId` | auteur du document (`documents.upload`) ou `documents.manage`, e-mail vérifié | `name` et/ou `folderId` (`null` : retour à la racine) | `{ document }`. Impossible sur un document archivé (`409 INVALID_STATE`) ou pas encore disponible |
@@ -115,6 +115,10 @@ Des dossiers **logiques** (des lignes de la base : dans S3, tout est à plat). U
 | `PATCH …/folders/:folderId` | `folders.manage`, e-mail vérifié | `name` et/ou `parentId` (`null` : racine) | `{ folder }`. Jamais dans lui-même ni dans un de ses sous-dossiers |
 | `DELETE …/folders/:folderId` | `folders.manage`, e-mail vérifié | | `200`. Un dossier qui contient quelque chose est refusé : `409 FOLDER_NOT_EMPTY` (`details : { folders, documents }`) |
 
+### Qui voit quels documents
+
+Un document est **privé tant qu'il n'est pas partagé**. Un membre simple (`MEMBER`) voit les documents qu'il a lui-même envoyés et ceux qu'on a **partagés avec lui** ; le propriétaire (`OWNER`) et les administrateurs (`ADMIN`) voient tous ceux de l'organisation (permission `documents.manage`). Un document que l'on ne voit pas répond comme un document inexistant (`404 DOCUMENT_NOT_FOUND`) sur toutes les routes, liste et filtres compris. Un destinataire peut **voir et télécharger** le document partagé, rien d'autre : ni le modifier, ni le supprimer, ni l'archiver, ni le repartager.
+
 ### Quota et réservation
 
 Trois compteurs par organisation (`StorageUsage`) : `usedBytes` (documents disponibles et non archivés), `reservedBytes` (envois en cours) et `archiveUsedBytes` (documents archivés). Chaque changement est **une seule instruction SQL** qui vérifie la limite de l'abonnement et modifie le compteur en même temps ; une contrainte `CHECK` interdit tout compteur négatif. Refus : `403 STORAGE_QUOTA_EXCEEDED` avec `details : { limitBytes, usedBytes, reservedBytes, availableBytes, requestedBytes }`, ou `403 SUBSCRIPTION_INACTIVE`. Après une rétrogradation sous l'utilisé, rien n'est supprimé : les envois sont bloqués, la lecture et la suppression restent possibles.
@@ -127,6 +131,29 @@ L'archive est un **stockage séparé** de celui de l'offre, avec son **propre ab
 - Un document archivé se télécharge et se supprime, mais ne se renomme ni ne se déplace (restaurez-le d'abord). Il est dans `GET …/documents?archived=true`.
 - Restaurer demande un abonnement d'offre actif et assez de place dans le stockage de l'offre (sinon `403 STORAGE_QUOTA_EXCEEDED`, et le document reste archivé).
 - Archive expirée, suspendue ou réduite sous l'utilisé : plus de nouvel archivage, mais rien n'est supprimé et les documents archivés restent téléchargeables.
+
+## Partages
+
+Le partage est **interne** : on partage avec un ou plusieurs **membres de la même organisation**, jamais en dehors. Il demande un abonnement actif qui inclut `BASIC_SHARING` (toutes les offres) et une organisation non suspendue ; lire ses partages et télécharger ce qui a déjà été partagé restent possibles quel que soit l'abonnement.
+
+| Route | Qui | Corps / paramètres | Réponse |
+| --- | --- | --- | --- |
+| `POST /organizations/:id/documents/:documentId/shares` | l'auteur du document, ou `documents.manage` ; e-mail vérifié | `recipientIds` (1 à 20 identifiants d'utilisateurs, membres actifs de l'organisation), `message` (facultatif, 300 caractères) | `201 { shares }` si au moins un nouveau destinataire (`meta.created`), `200` sinon. Chaque **nouveau** destinataire reçoit une notification dans l'application ; partager de nouveau avec quelqu'un qui a déjà accès ne le prévient pas une seconde fois. 120/h par utilisateur |
+| `GET …/documents/:documentId/shares` | l'auteur, ou `documents.manage` | | `{ shares: [{ id, recipient: { id, name }, sharedBy, message, createdAt }] }` : avec qui c'est partagé |
+| `DELETE …/documents/:documentId/shares/:shareId` | l'auteur, la personne qui a partagé, `documents.manage`, **ou le destinataire lui-même** (il se retire de sa liste) | | `200 { revoked }`. Si ce n'est pas le destinataire qui retire, il reçoit une notification « ne partage plus » |
+| `GET /organizations/:id/shared-with-me` | tout membre | `q`, `sort` (`date`, `name`, `size`), `order`, `page`, `pageSize` | `{ items: [{ share: { id, sharedAt, message, sharedBy }, document }] }`, `meta` : page, pageSize, total, totalPages. Les documents supprimés n'y sont plus |
+
+Erreurs propres au partage : `422 RECIPIENT_NOT_FOUND` (`details : { invalid }`) pour un destinataire qui n'est pas un membre actif de l'organisation (même réponse pour un identifiant inconnu : on ne dit pas qui existe ailleurs), `400` pour soi-même, `409 INVALID_STATE` pour un envoi non finalisé, `403 SUBSCRIPTION_INACTIVE` et `403 ORGANIZATION_SUSPENDED`. Retirer un membre de l'organisation retire les partages dont il était destinataire.
+
+## Notifications (dans l'application)
+
+Une notification est écrite dans la **même transaction** que l'événement qui la cause (pas de partage sans notification, ni l'inverse). Elles appartiennent à la personne : chacun ne lit, ne marque et ne compte que les siennes, et ne voit que celles des organisations dont il est encore membre. Types : `DOCUMENT_SHARED` (« X a partagé « document » avec vous »), `SHARE_REVOKED` (« X ne partage plus « document » avec vous »). Elles ne contiennent jamais de clé S3 ni de contenu. Pas d'e-mail.
+
+| Route | Paramètres | Réponse |
+| --- | --- | --- |
+| `GET /notifications` | `unread` (`true` : les non lues), `page`, `pageSize` (50 au plus, 10 par défaut) | `{ notifications: [{ id, type, text, message, read, createdAt, organizationId, resource: { type, id } }] }`, `meta` : page, pageSize, total, totalPages, **`unreadCount`** (la pastille de la cloche). L'écran interroge toutes les 30 s |
+| `POST /notifications/:id/read` | | `200`. Sans effet si déjà lue ; la notification d'un autre utilisateur donne `404` |
+| `POST /notifications/read-all` | | `200 { marked }` |
 
 ## Codes d'erreur
 
@@ -156,6 +183,7 @@ L'archive est un **stockage séparé** de celui de l'offre, avec son **propre ab
 | `STORAGE_QUOTA_EXCEEDED` | 403 | plus de place dans le stockage de l'offre (`details`) |
 | `ARCHIVE_NOT_AVAILABLE`, `ARCHIVE_QUOTA_EXCEEDED` | 403 | pas d'abonnement d'archive actif ; archive pleine (`details`) |
 | `DOCUMENT_NOT_FOUND`, `FOLDER_NOT_FOUND` | 404 | inexistant **ou** d'une autre organisation (même réponse) |
+| `RECIPIENT_NOT_FOUND` | 422 | destinataire d'un partage qui n'est pas un membre actif de l'organisation (`details : { invalid }`) |
 | `FOLDER_NOT_EMPTY`, `NAME_ALREADY_USED`, `INVALID_STATE` | 409 | dossier plein ; nom déjà pris dans ce dossier ; opération impossible dans l'état actuel (document archivé, déjà archivé...) |
 | `UPLOAD_INVALID` | 409, 422 | 409 : le fichier n'est pas encore arrivé sur S3 (réessayez) ; 422 : sa taille ou son type ne correspondent pas à l'annonce, il est refusé et effacé |
 | `UPLOAD_EXPIRED` | 410 | la réservation de l'envoi a expiré : recommencez |

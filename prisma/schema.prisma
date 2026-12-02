@@ -102,6 +102,9 @@ model User {
   activities           ActivityLog[]
   adminAuditLogs       AdminAuditLog[]
   documentsCreated     Document[]            @relation("DocumentCreator")
+  sharesReceived       DocumentShare[]       @relation("ShareRecipient")
+  sharesSent           DocumentShare[]       @relation("ShareSender")
+  notifications        Notification[]
 }
 
 model Session {
@@ -209,6 +212,8 @@ model Organization {
   folders             Folder[]
   documents           Document[]
   documentUploads     DocumentUpload[]
+  documentShares      DocumentShare[]
+  notifications       Notification[]
   storageUsage        StorageUsage?
   activities          ActivityLog[]
   sessions            Session[]
@@ -470,6 +475,9 @@ model Document {
 
   /// Le nom affiché, tel que l'utilisateur l'a donné (nettoyé). Il n'entre jamais dans la clé S3.
   name        String @db.VarChar(255)
+  /// Le nom préparé pour le tri : sans accents ni majuscules, nombres complétés de zéros (« fichier2 » avant « fichier10 »).
+  /// Calculé par le code à la création et au renommage (voir `sortKey` dans server/lib/text.ts).
+  sortName    String @default("") @db.VarChar(255)
   contentType String @db.VarChar(127)
   /// La taille DÉCLARÉE tant que l'envoi n'est pas finalisé, puis la taille RÉELLE de l'objet S3 (HeadObject).
   sizeBytes   BigInt
@@ -496,9 +504,11 @@ model Document {
   folder       Folder?         @relation(fields: [folderId], references: [id], onDelete: Restrict)
   createdBy    User?           @relation("DocumentCreator", fields: [createdById], references: [id], onDelete: SetNull)
   upload       DocumentUpload?
+  shares       DocumentShare[]
 
   @@index([organizationId, status, createdAt(sort: Desc), id(sort: Desc)])
   @@index([organizationId, folderId])
+  @@index([organizationId, status, sortName])
   @@index([status, purgeAfter])
 }
 
@@ -526,6 +536,60 @@ model DocumentUpload {
 
   @@index([organizationId, status])
   @@index([status, expiresAt])
+}
+
+// ------------------------------------------------------------------ partages et notifications
+
+/// Un document partagé avec UN membre de la même organisation. Le destinataire peut voir et télécharger ce document, rien d'autre.
+/// Sans partage, un membre simple ne voit que ses propres documents (les OWNER et ADMIN voient ceux de l'organisation).
+model DocumentShare {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  /// Recopié du document : toute requête filtre sur l'organisation, sans jointure.
+  organizationId String   @db.Uuid
+  documentId     String   @db.Uuid
+  recipientId    String   @db.Uuid
+  sharedById     String?  @db.Uuid
+  /// Un mot facultatif de la personne qui partage, montré dans la notification.
+  message        String?  @db.VarChar(300)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  document     Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  recipient    User         @relation("ShareRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  sharedBy     User?        @relation("ShareSender", fields: [sharedById], references: [id], onDelete: SetNull)
+
+  /// Un seul partage par document et par destinataire : partager deux fois ne notifie pas deux fois.
+  @@unique([documentId, recipientId])
+  @@index([organizationId, recipientId, createdAt(sort: Desc)])
+}
+
+enum NotificationType {
+  DOCUMENT_SHARED
+  SHARE_REVOKED
+}
+
+/// Les notifications dans l'application (pas d'e-mail). Une ligne par personne notifiée.
+model Notification {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  userId         String           @db.Uuid
+  organizationId String?          @db.Uuid
+  type           NotificationType
+  actorId        String?          @db.Uuid
+  resourceType   String?          @db.VarChar(40)
+  resourceId     String?          @db.Uuid
+  /// Les mots à afficher (nom du document, de la personne), copiés au moment de l'événement : la notification reste lisible si le
+  /// document est renommé ou supprimé plus tard. Jamais de clé S3 ni de contenu.
+  data           Json             @default("{}")
+  readAt         DateTime?        @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([userId, readAt])
 }
 
 // ------------------------------------------------------------------ historique et audit

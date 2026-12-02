@@ -123,20 +123,7 @@ export function formatDate(iso: string): string {
   return Number.isNaN(date.getTime()) ? "" : DATE.format(date);
 }
 
-/** Un libellé court pour la colonne « Type ». */
-export function kindOf(contentType: string, name: string): string {
-  const type = contentType.toLowerCase();
-  const extension = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
-  if (type === "application/pdf" || extension === "pdf") return "PDF";
-  if (type.startsWith("image/")) return "Image";
-  if (type.startsWith("video/")) return "Vidéo";
-  if (type.startsWith("audio/")) return "Audio";
-  if (type.includes("spreadsheet") || type.includes("excel") || type === "text/csv" || ["xls", "xlsx", "ods", "csv"].includes(extension)) return "Tableur";
-  if (type.includes("word") || type.includes("presentation") || type.includes("powerpoint") || type.includes("opendocument") || ["doc", "docx", "odt", "ppt", "pptx", "odp", "rtf"].includes(extension)) return "Document";
-  if (type.startsWith("text/") || ["txt", "md", "json", "xml"].includes(extension)) return "Texte";
-  if (type.includes("zip") || type.includes("compressed") || type.includes("tar") || ["zip", "rar", "7z", "gz", "tar"].includes(extension)) return "Archive";
-  return "Fichier";
-}
+export { DOCUMENT_KINDS, KIND_LABELS, kindOf, type DocumentKind } from "./document-kinds";
 
 export function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -144,4 +131,56 @@ export function initialsOf(name: string): string {
   const first = parts[0]![0] ?? "";
   const last = parts.length > 1 ? (parts[parts.length - 1]![0] ?? "") : "";
   return `${first}${last}`.toUpperCase();
+}
+
+// ------------------------------------------------------------------ pagination, membres, partages, notifications
+
+export interface PageMeta {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface MemberItem {
+  id: string;
+  userId: string;
+  name: string;
+  role: string;
+}
+
+export interface ShareItem {
+  id: string;
+  recipient: { id: string; name: string };
+  sharedBy: { id: string; name: string } | null;
+  message: string | null;
+  createdAt: string;
+}
+
+export interface SharedItem {
+  share: { id: string; sharedAt: string; message: string | null; sharedBy: { id: string; name: string } | null };
+  document: DocumentItem;
+}
+
+export interface NotificationItem {
+  id: string;
+  type: "DOCUMENT_SHARED" | "SHARE_REVOKED";
+  text: string;
+  message: string | null;
+  read: boolean;
+  createdAt: string;
+  organizationId: string | null;
+  resource: { type: string; id: string } | null;
+}
+
+const ROLE_LABELS: Record<string, string> = { OWNER: "Propriétaire", ADMIN: "Administrateur", MEMBER: "Membre" };
+
+/** Le rôle de l'utilisateur dans l'organisation, en français. */
+export function roleLabel(role: string): string {
+  return ROLE_LABELS[role] ?? role;
+}
+
+/** Lit `meta` d'une réponse paginée. */
+export function pageMeta(meta: Record<string, unknown>): PageMeta {
+  return { page: Number(meta["page"] ?? 1), pageSize: Number(meta["pageSize"] ?? 25), total: Number(meta["total"] ?? 0), totalPages: Math.max(1, Number(meta["totalPages"] ?? 1)) };
 }

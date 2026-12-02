@@ -41,6 +41,8 @@ export type ActivityAction =
   | "document.archived"
   | "document.restored"
   | "document.purged"
+  | "document.shared"
+  | "document.share_revoked"
   | "folder.created"
   | "folder.renamed"
   | "folder.moved"

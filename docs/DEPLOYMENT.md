@@ -173,6 +173,8 @@ Sauvegardez la base (`pg_dump`) chaque jour, et testez la restauration. `AUTH_SE
 | `plans.test.ts` | offres en FCFA, lots d'utilisateurs, abonnement d'archive, droits, abonnement |
 | `documents.test.ts` | envoi en deux étapes, taille réelle, quota et concurrence, droits, isolation entre organisations, suppression, maintenance |
 | `archive.test.ts` | archive : stockage séparé, archivage et restauration, archive pleine, concurrence |
+| `documents-list.test.ts` | liste : pages et total, tri (accents, nombres), filtres par type, auteur et période, isolation |
+| `shares.test.ts` | documents privés par défaut, partage avec un ou plusieurs membres, notifications dans l'application, « Partagés avec moi », retrait, isolation |
 | `folders.test.ts` | dossiers : noms uniques, profondeur, déplacement, droits, isolation |
 | `storage-s3.test.ts` | la vraie implémentation S3 contre un faux serveur qui vérifie les signatures (taille, type, clé, expiration) |
 | `http-framework.test.ts` | erreurs, limites, corps, journal |

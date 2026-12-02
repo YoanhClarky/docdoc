@@ -24,7 +24,7 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
         // Un clic sur le fond (le <dialog> lui-même, pas son contenu) ferme la fenêtre.
         if (event.target === ref.current) ref.current?.close();
       }}
-      className="m-auto w-[min(92vw,28rem)] rounded-lg border border-line bg-white p-0 text-ink shadow-xl backdrop:bg-black/40"
+      className="m-auto max-h-[92dvh] w-[min(92vw,30rem)] overflow-y-auto rounded-lg border border-line bg-white p-0 text-ink shadow-xl backdrop:bg-black/40"
     >
       <div className="p-6">
         <h2 id="modal-title" className="text-lg font-medium">

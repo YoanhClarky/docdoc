@@ -2,16 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, api, formatBytes, formatDate, kindOf, planLabel, type DocumentItem, type PlanInfo, type Usage } from "@/lib/api";
+import { ApiError, DOCUMENT_KINDS, KIND_LABELS, api, formatBytes, formatDate, kindOf, pageMeta, planLabel, roleLabel, type DocumentItem, type DocumentKind, type MemberItem, type PageMeta, type PlanInfo, type Usage } from "@/lib/api";
 import { uploadFile } from "@/lib/upload";
 
-import { SearchIcon, UploadIcon } from "./icons";
+import { ArrowUpwardIcon, FilterIcon, SearchIcon, UploadIcon } from "./icons";
 import { Modal } from "./modal";
+import { Pagination } from "./pagination";
+import { ShareDialog } from "./share-dialog";
 import { useSession } from "./session-provider";
 import { LINK, TABLE, TD, TH, TR } from "./table-styles";
 import { Badge, Button, Card, TextField } from "./ui";
 
-const PAGE_SIZE = 20;
 const ALERT = "rounded border border-bad bg-bad-soft px-3 py-2 text-sm text-bad";
 
 interface UploadRow {
@@ -104,6 +105,75 @@ function NoOrganization({ firstName, onCreate }: { firstName: string; onCreate: 
   );
 }
 
+type RangeKey = "all" | "today" | "7d" | "30d" | "year" | "custom";
+type Sort = "date" | "name" | "size";
+
+interface Params {
+  q: string;
+  kind: DocumentKind | "";
+  uploadedBy: string;
+  range: RangeKey;
+  /** Pour la période personnalisée : dates au format AAAA-MM-JJ, telles que le champ date les donne. */
+  from: string;
+  to: string;
+  sort: Sort;
+  order: "asc" | "desc";
+  page: number;
+  pageSize: number;
+}
+
+const DEFAULT_PARAMS: Params = { q: "", kind: "", uploadedBy: "", range: "all", from: "", to: "", sort: "date", order: "desc", page: 1, pageSize: 25 };
+
+const RANGES: Array<{ key: RangeKey; label: string }> = [
+  { key: "all", label: "Toutes les dates" },
+  { key: "today", label: "Aujourd'hui" },
+  { key: "7d", label: "7 derniers jours" },
+  { key: "30d", label: "30 derniers jours" },
+  { key: "year", label: "Cette année" },
+  { key: "custom", label: "Période personnalisée" },
+];
+
+const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+const endOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
+const daysAgo = (days: number) => {
+  const date = startOfDay(new Date());
+  date.setDate(date.getDate() - days);
+  return date;
+};
+/** « 2026-12-02 » (champ date) en heure LOCALE de l'utilisateur : « jusqu'au 2 décembre » veut dire jusqu'à la fin de sa journée. */
+const parseLocalDate = (value: string): Date | null => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;
+};
+
+/** Les bornes de la période choisie, en instants ISO (UTC) pour l'API. Une période personnalisée à l'envers n'est pas appliquée. */
+function rangeBounds(params: Params): { from?: string; to?: string } {
+  if (params.range === "today") return { from: startOfDay(new Date()).toISOString(), to: endOfDay(new Date()).toISOString() };
+  if (params.range === "7d") return { from: daysAgo(6).toISOString() };
+  if (params.range === "30d") return { from: daysAgo(29).toISOString() };
+  if (params.range === "year") return { from: new Date(new Date().getFullYear(), 0, 1).toISOString() };
+  if (params.range === "custom") {
+    const from = parseLocalDate(params.from);
+    const to = parseLocalDate(params.to);
+    if (from && to && from > to) return {};
+    return { ...(from ? { from: startOfDay(from).toISOString() } : {}), ...(to ? { to: endOfDay(to).toISOString() } : {}) };
+  }
+  return {};
+}
+
+function listPath(base: string, params: Params): string {
+  const qs = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize), sort: params.sort, order: params.order });
+  if (params.q) qs.set("q", params.q);
+  if (params.kind) qs.set("kind", params.kind);
+  if (params.uploadedBy) qs.set("uploadedBy", params.uploadedBy);
+  const { from, to } = rangeBounds(params);
+  if (from) qs.set("from", from);
+  if (to) qs.set("to", to);
+  return `${base}/documents?${qs}`;
+}
+
+const activeFilterCount = (params: Params) => (params.kind ? 1 : 0) + (params.uploadedBy ? 1 : 0) + (params.range !== "all" ? 1 : 0);
+
 function Workspace({
   organizationId,
   organizationName,
@@ -124,27 +194,34 @@ function Workspace({
   const { refreshUsage } = useSession();
   const base = `/organizations/${organizationId}`;
 
-  // ---------------------------------------------------------------- la liste
+  // ---------------------------------------------------------------- la liste : recherche, filtres, tri, pages
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [meta, setMeta] = useState<PageMeta>({ page: 1, pageSize: 25, total: 0, totalPages: 1 });
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [params, setParams] = useState<Params>(DEFAULT_PARAMS);
   const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0); // incrémenté pour relire la liste (après un envoi ou une suppression)
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+  const [members, setMembers] = useState<MemberItem[]>([]);
 
-  const listPath = useCallback((q: string, cursor?: string | null) => `${base}/documents?limit=${PAGE_SIZE}${q ? `&q=${encodeURIComponent(q)}` : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, [base]);
+  /** Change un réglage. Tout changement de filtre, de tri ou de recherche revient à la première page ; seule la page elle-même reste. */
+  const update = useCallback((patch: Partial<Params>) => setParams((current) => ({ ...current, ...patch, page: patch.page ?? 1 })), []);
 
   // Seule la réponse de la dernière requête compte : une frappe rapide en lance plusieurs, la plus ancienne peut arriver après.
   useEffect(() => {
     let alive = true;
-    api<{ documents: DocumentItem[] }>(listPath(query))
-      .then(({ data, meta }) => {
+    api<{ documents: DocumentItem[] }>(listPath(base, params))
+      .then(({ data, meta: raw }) => {
         if (!alive) return;
+        const next = pageMeta(raw);
+        if (data.documents.length === 0 && params.page > next.totalPages) {
+          setParams((current) => ({ ...current, page: next.totalPages })); // la page n'existe plus (suppressions) : retour à la dernière
+          return;
+        }
         setDocuments(data.documents);
-        setNextCursor((meta["nextCursor"] as string | null | undefined) ?? null);
+        setMeta(next);
         setLoadError(null);
         setStatus("ready");
       })
@@ -156,27 +233,24 @@ function Workspace({
     return () => {
       alive = false;
     };
-  }, [listPath, query, reloadKey]);
+  }, [base, params, reloadKey]);
 
   // La recherche part 300 ms après la dernière frappe.
   useEffect(() => {
-    const timer = setTimeout(() => setQuery(search.trim()), 300);
+    const timer = setTimeout(() => update({ q: search.trim() }), 300);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, update]);
 
-  async function loadMore() {
-    if (!nextCursor) return;
-    setLoadingMore(true);
-    try {
-      const { data, meta } = await api<{ documents: DocumentItem[] }>(listPath(query, nextCursor));
-      setDocuments((current) => [...current, ...data.documents.filter((item) => !current.some((known) => known.id === item.id))]);
-      setNextCursor((meta["nextCursor"] as string | null | undefined) ?? null);
-    } catch (caught) {
-      setActionError(caught instanceof ApiError ? caught.message : "Impossible de charger la suite.");
-    } finally {
-      setLoadingMore(false);
-    }
-  }
+  // Les membres : pour le filtre « Ajouté par » et pour choisir les destinataires d'un partage.
+  useEffect(() => {
+    let alive = true;
+    api<{ members: MemberItem[] }>(`${base}/members`)
+      .then(({ data }) => alive && setMembers(data.members))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [base]);
 
   // ---------------------------------------------------------------- envoi (Créer)
   const [uploads, setUploads] = useState<UploadRow[]>([]);
@@ -217,11 +291,12 @@ function Workspace({
     }
   }
 
-  // ---------------------------------------------------------------- télécharger, renommer, supprimer
+  // ---------------------------------------------------------------- télécharger, partager, renommer, supprimer
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<DocumentItem | null>(null);
   const [deleting, setDeleting] = useState<DocumentItem | null>(null);
+  const [sharing, setSharing] = useState<DocumentItem | null>(null);
 
   const canModify = (item: DocumentItem) => role === "OWNER" || role === "ADMIN" || item.createdBy?.id === userId;
 
@@ -245,7 +320,7 @@ function Workspace({
     }
   }
 
-  /** Télécharger pour tous ; renommer et supprimer seulement pour ceux qui en ont le droit. */
+  /** Télécharger pour tous ; partager, renommer et supprimer seulement pour ceux qui en ont le droit. */
   const rowActions = (item: DocumentItem) => (
     <>
       <Button variant="text" onClick={() => void download(item)} disabled={busyId === item.id} aria-label={`Télécharger ${item.name}`}>
@@ -253,6 +328,9 @@ function Workspace({
       </Button>
       {canModify(item) ? (
         <>
+          <Button variant="text" onClick={() => setSharing(item)} aria-label={`Partager ${item.name}`}>
+            Partager
+          </Button>
           <Button variant="text" onClick={() => setRenaming(item)} aria-label={`Renommer ${item.name}`}>
             Renommer
           </Button>
@@ -265,6 +343,21 @@ function Workspace({
   );
 
   const percent = usage && usage.storage.limitBytes > 0 ? Math.min(100, Math.round((usage.storage.usedBytes / usage.storage.limitBytes) * 100)) : 0;
+  const filterCount = activeFilterCount(params);
+  const customRangeReversed = params.range === "custom" && params.from !== "" && params.to !== "" && params.from > params.to;
+
+  const sortHeader = (sort: Sort, label: string, defaultOrder: "asc" | "desc", className = "") => {
+    const active = params.sort === sort;
+    return (
+      <th scope="col" aria-sort={active ? (params.order === "asc" ? "ascending" : "descending") : "none"} className={`${TH} ${className}`}>
+        <button type="button" onClick={() => update({ sort, order: active ? (params.order === "asc" ? "desc" : "asc") : defaultOrder })} className="inline-flex items-center gap-1 rounded font-medium hover:text-brand">
+          {label}
+          <ArrowUpwardIcon width={18} height={18} className={`transition-transform ${active ? "text-brand" : "text-line"} ${active && params.order === "desc" ? "rotate-180" : ""}`} />
+          <span className="sr-only">{active ? (params.order === "asc" ? ", tri croissant" : ", tri décroissant") : ", trier"}</span>
+        </button>
+      </th>
+    );
+  };
 
   return (
     <div
@@ -290,6 +383,7 @@ function Workspace({
           <h2 className="text-[22px] leading-7 font-normal text-ink">Bonjour {firstName}</h2>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-2">
             <span>Les fichiers de « {organizationName} ».</span>
+            <Badge tone="neutral">{roleLabel(role)}</Badge>
             {plan ? <Badge tone={plan.status === "ACTIVE" ? "info" : "warn"}>{planLabel(plan)}</Badge> : null}
           </p>
         </div>
@@ -382,44 +476,130 @@ function Workspace({
       ) : null}
 
       <Card aria-labelledby="files-title">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <h2 id="files-title" className="text-base font-medium text-ink">
-            Mes fichiers
-          </h2>
-          <div className="relative w-full sm:w-72">
-            <SearchIcon width={18} height={18} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-2" />
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Rechercher un fichier"
-              aria-label="Rechercher un fichier"
-              maxLength={100}
-              className="h-9 w-full rounded border border-line bg-white pr-3 pl-9 text-sm text-ink placeholder:text-ink-2 hover:border-ink-2 focus:border-brand"
-            />
-          </div>
+        <h2 id="files-title" className="sr-only">
+          Mes fichiers
+        </h2>
+        <div className="flex h-14 items-center gap-3 border-b border-line px-4">
+          <SearchIcon className="shrink-0 text-ink-2" />
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Rechercher un fichier"
+            aria-label="Rechercher un fichier"
+            maxLength={100}
+            className="h-full min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-2 focus-visible:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((open) => !open)}
+            aria-label="Afficher ou masquer les filtres"
+            aria-expanded={filtersOpen}
+            aria-controls="filters-panel"
+            className="relative grid size-10 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-hover"
+          >
+            <FilterIcon />
+            {filterCount > 0 ? (
+              <span data-testid="filter-count" className="absolute top-1 right-1 grid min-w-4 place-items-center rounded-full bg-brand px-1 text-[10px] leading-4 font-medium text-white">
+                {filterCount}
+              </span>
+            ) : null}
+          </button>
         </div>
+
+        {filtersOpen ? (
+          <div id="filters-panel" className="space-y-3 border-b border-line px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-1 text-sm text-ink-2" id="kind-label">
+                Type :
+              </span>
+              <div role="group" aria-labelledby="kind-label" className="flex flex-wrap gap-2">
+                {DOCUMENT_KINDS.map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={params.kind === kind}
+                    onClick={() => update({ kind: params.kind === kind ? "" : kind })}
+                    className="h-8 rounded-lg border border-line px-3.5 text-sm font-medium text-ink hover:bg-hover aria-pressed:border-brand-soft aria-pressed:bg-brand-soft aria-pressed:text-brand-ink"
+                  >
+                    {KIND_LABELS[kind]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+              <div>
+                <label htmlFor="filter-uploader" className="mb-1 block text-sm text-ink-2">
+                  Ajouté par
+                </label>
+                <select id="filter-uploader" value={params.uploadedBy} onChange={(event) => update({ uploadedBy: event.target.value })} className="h-10 rounded border border-line bg-white px-2">
+                  <option value="">Tout le monde</option>
+                  <option value={userId}>Moi</option>
+                  {members
+                    .filter((member) => member.userId !== userId)
+                    .map((member) => (
+                      <option key={member.userId} value={member.userId}>
+                        {member.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="filter-range" className="mb-1 block text-sm text-ink-2">
+                  Période
+                </label>
+                <select id="filter-range" value={params.range} onChange={(event) => update({ range: event.target.value as RangeKey })} className="h-10 rounded border border-line bg-white px-2">
+                  {RANGES.map((range) => (
+                    <option key={range.key} value={range.key}>
+                      {range.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {params.range === "custom" ? (
+                <>
+                  <div>
+                    <label htmlFor="filter-from" className="mb-1 block text-sm text-ink-2">
+                      Du
+                    </label>
+                    <input id="filter-from" type="date" value={params.from} max={params.to || undefined} onChange={(event) => update({ from: event.target.value })} className="h-10 rounded border border-line px-2" />
+                  </div>
+                  <div>
+                    <label htmlFor="filter-to" className="mb-1 block text-sm text-ink-2">
+                      Au
+                    </label>
+                    <input id="filter-to" type="date" value={params.to} min={params.from || undefined} onChange={(event) => update({ to: event.target.value })} className="h-10 rounded border border-line px-2" />
+                  </div>
+                </>
+              ) : null}
+              {filterCount > 0 ? (
+                <Button variant="text" onClick={() => update({ kind: "", uploadedBy: "", range: "all", from: "", to: "" })}>
+                  Réinitialiser les filtres
+                </Button>
+              ) : null}
+            </div>
+            {customRangeReversed ? (
+              <p role="alert" className="text-sm text-bad">
+                La date de début doit précéder la date de fin.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="overflow-x-auto">
           <table className={TABLE}>
-            <caption className="sr-only">Les fichiers de l&apos;organisation, du plus récent au plus ancien</caption>
+            <caption className="sr-only">Les fichiers de l&apos;organisation</caption>
             <thead>
-              <tr className="border-t border-line">
-                <th scope="col" className={`${TH} w-full`}>
-                  Nom
-                </th>
+              <tr>
+                {sortHeader("name", "Nom", "asc", "w-full")}
                 <th scope="col" className={`${TH} hidden md:table-cell`}>
                   Type
                 </th>
-                <th scope="col" className={`${TH} hidden sm:table-cell`}>
-                  Taille
-                </th>
+                {sortHeader("size", "Taille", "desc", "hidden sm:table-cell")}
                 <th scope="col" className={`${TH} hidden lg:table-cell`}>
                   Ajouté par
                 </th>
-                <th scope="col" className={`${TH} hidden sm:table-cell`}>
-                  Date
-                </th>
+                {sortHeader("date", "Date", "desc", "hidden sm:table-cell")}
                 <th scope="col" className={`${TH} hidden sm:table-cell`}>
                   <span className="sr-only">Actions</span>
                 </th>
@@ -455,7 +635,7 @@ function Workspace({
               {status === "ready" && documents.length === 0 ? (
                 <tr className={TR}>
                   <td colSpan={6} className={`${TD} py-8 text-center text-ink-2`}>
-                    {query ? `Aucun fichier ne correspond à « ${query} ».` : "Aucun fichier pour l’instant. Importez-en un avec le bouton ci-dessus."}
+                    {params.q || filterCount > 0 ? "Aucun fichier ne correspond à votre recherche ou à vos filtres." : "Aucun fichier pour l’instant. Importez-en un avec le bouton ci-dessus."}
                   </td>
                 </tr>
               ) : null}
@@ -463,9 +643,12 @@ function Workspace({
                 ? documents.map((item) => (
                     <tr key={item.id} className={`${TR} h-[53px]`}>
                       <td className={`${TD} max-w-0`}>
-                        <button type="button" onClick={() => void download(item)} disabled={busyId === item.id} className={`${LINK} inline-block py-1.5 text-left break-all disabled:opacity-50`} title="Télécharger">
-                          {item.name}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button type="button" onClick={() => void download(item)} disabled={busyId === item.id} className={`${LINK} inline-block py-1.5 text-left break-all disabled:opacity-50`} title="Télécharger">
+                            {item.name}
+                          </button>
+                          {item.createdBy?.id !== userId && role === "MEMBER" ? <Badge tone="info">Partagé avec moi</Badge> : null}
+                        </div>
                         {/* Sur téléphone, la taille, la date et les actions passent sous le nom : le tableau ne défile pas de côté. */}
                         <div className="mt-0.5 text-xs text-ink-2 sm:hidden">
                           {formatBytes(item.sizeBytes)} · {formatDate(item.createdAt)}
@@ -473,7 +656,7 @@ function Workspace({
                         <div className="-ml-3 flex flex-wrap sm:hidden">{rowActions(item)}</div>
                       </td>
                       <td className={`${TD} hidden md:table-cell`}>
-                        <Badge>{kindOf(item.contentType, item.name)}</Badge>
+                        <Badge>{KIND_LABELS[kindOf(item.contentType, item.name)]}</Badge>
                       </td>
                       <td className={`${TD} hidden whitespace-nowrap sm:table-cell`}>{formatBytes(item.sizeBytes)}</td>
                       <td className={`${TD} hidden whitespace-nowrap lg:table-cell`}>{item.createdBy?.name ?? "—"}</td>
@@ -488,13 +671,7 @@ function Workspace({
           </table>
         </div>
 
-        {nextCursor ? (
-          <div className="border-t border-line px-4 py-3 text-center">
-            <Button variant="secondary" onClick={() => void loadMore()} disabled={loadingMore}>
-              {loadingMore ? "Chargement…" : "Afficher plus"}
-            </Button>
-          </div>
-        ) : null}
+        <Pagination meta={meta} idPrefix="files" onPage={(page) => update({ page })} onPageSize={(pageSize) => update({ pageSize })} />
       </Card>
 
       {renaming ? (
@@ -505,6 +682,7 @@ function Workspace({
             const { data } = await api<{ document: DocumentItem }>(`${base}/documents/${renaming.id}`, { method: "PATCH", body: { name } });
             setDocuments((current) => current.map((item) => (item.id === data.document.id ? data.document : item)));
             setRenaming(null);
+            reload(); // le tri par nom peut changer l'ordre
           }}
         />
       ) : null}
@@ -518,10 +696,12 @@ function Workspace({
             setDocuments((current) => current.filter((item) => item.id !== deleting.id));
             setDeleting(null);
             void refreshUsage();
-            reload(); // complète la page si elle s'est vidée, ou met à jour « afficher plus »
+            reload(); // complète la page si elle s'est vidée
           }}
         />
       ) : null}
+
+      {sharing ? <ShareDialog organizationId={organizationId} item={sharing} members={members} currentUserId={userId} onClose={() => setSharing(null)} /> : null}
     </div>
   );
 }

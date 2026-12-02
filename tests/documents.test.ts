@@ -358,7 +358,7 @@ describe("ce que l'API accepte", () => {
 });
 
 describe("droits des rôles", () => {
-  it("le membre dépose et télécharge ; il ne modifie ni ne supprime que ses propres documents ; l'administrateur gère tout", async () => {
+  it("le membre dépose, télécharge et gère ses propres documents ; l'administrateur voit et gère tout (le partage est dans shares.test.ts)", async () => {
     const { owner, orgId } = await setup();
     await grantPlan(orgId, "BUSINESS");
     const admin = await addMember(owner, orgId, "ADMIN");
@@ -368,10 +368,16 @@ describe("droits des rôles", () => {
     const memberDoc = await uploadDocument(member, orgId, { name: "du-membre.pdf" });
     await uploadDocument(admin, orgId, { name: "de-ladmin.pdf" });
 
-    expect((await member.client.get(`${docs(orgId)}/${ownerDoc.id}/download`)).status).toBe(200); // télécharge ceux des autres
-    expect((await member.client.get(docs(orgId))).body.data.documents).toHaveLength(3);
+    // Un document est privé tant qu'il n'est pas partagé : le membre ne voit que les siens, l'administrateur voit tout.
+    expect((await member.client.get(docs(orgId))).body.data.documents.map((d: { name: string }) => d.name)).toEqual(["du-membre.pdf"]);
+    expect((await admin.client.get(docs(orgId))).body.data.documents).toHaveLength(3);
+    expect((await member.client.get(`${docs(orgId)}/${ownerDoc.id}/download`)).status).toBe(404);
 
-    // Les documents des autres : refusé.
+    // Les documents des autres, qu'il ne voit pas : introuvables ; une fois partagés, il les lit mais ne les modifie toujours pas.
+    expect((await member.client.patch(`${docs(orgId)}/${ownerDoc.id}`, { name: "piraté.pdf" })).status).toBe(404);
+    expect((await member.client.delete(`${docs(orgId)}/${ownerDoc.id}`)).status).toBe(404);
+    await owner.client.post(`${docs(orgId)}/${ownerDoc.id}/shares`, { recipientIds: [member.id] });
+    expect((await member.client.get(`${docs(orgId)}/${ownerDoc.id}/download`)).status).toBe(200);
     expect((await member.client.patch(`${docs(orgId)}/${ownerDoc.id}`, { name: "piraté.pdf" })).status).toBe(403);
     expect((await member.client.delete(`${docs(orgId)}/${ownerDoc.id}`)).status).toBe(403);
     expect((await testDb().document.findUniqueOrThrow({ where: { id: ownerDoc.id } })).name).toBe("du-proprio.pdf");
@@ -461,7 +467,9 @@ describe("isolation entre organisations", () => {
     expect((await a.owner.client.get(`${docs(other.orgId)}/${inA.id}`)).status).toBe(404);
     expect((await a.owner.client.get(`${docs(a.orgId)}/${inOther.id}`)).status).toBe(404);
     expect((await a.owner.client.get(docs(a.orgId))).body.data.documents.map((d: { name: string }) => d.name)).toEqual(["dans-A.pdf"]);
-    expect((await a.owner.client.get(docs(other.orgId))).body.data.documents.map((d: { name: string }) => d.name)).toEqual(["dans-autre.pdf"]);
+    // Dans l'organisation d'à côté il n'est que MEMBRE : il n'y voit que ses propres documents (aucun), pas ceux du propriétaire.
+    expect((await a.owner.client.get(docs(other.orgId))).body.data.documents).toEqual([]);
+    expect((await other.owner.client.get(docs(other.orgId))).body.data.documents.map((d: { name: string }) => d.name)).toEqual(["dans-autre.pdf"]);
   });
 
   it("une clé S3 incohérente avec l'organisation bloque l'accès au lieu de signer n'importe quoi", async () => {
@@ -502,27 +510,18 @@ describe("lecture et téléchargement", () => {
     expect(memoryStorage().downloads).toHaveLength(0);
   });
 
-  it("pagine du plus récent au plus ancien, sans doublon ni oubli, avec un curseur opaque", async () => {
+  it("pagine du plus récent au plus ancien, sans doublon ni oubli (le détail est dans documents-list.test.ts)", async () => {
     const { owner, orgId } = await setup();
     for (let i = 1; i <= 5; i++) await uploadDocument(owner, orgId, { name: `doc${i}.txt`, contentType: "text/plain" });
 
     const names: string[] = [];
-    let cursor: string | null = null;
-    let pages = 0;
-    do {
-      const page: Awaited<ReturnType<TestUser["client"]["get"]>> = await owner.client.get(`${docs(orgId)}?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
-      expect(page.status).toBe(200);
-      names.push(...page.body.data.documents.map((d: { name: string }) => d.name));
-      cursor = page.body.meta.nextCursor;
-      pages++;
-    } while (cursor && pages < 10);
+    for (let page = 1; page <= 3; page++) {
+      const response = await owner.client.get(`${docs(orgId)}?pageSize=2&page=${page}`);
+      expect(response.status).toBe(200);
+      expect(response.body.meta).toEqual({ page, pageSize: 2, total: 5, totalPages: 3 });
+      names.push(...response.body.data.documents.map((d: { name: string }) => d.name));
+    }
     expect(names).toEqual(["doc5.txt", "doc4.txt", "doc3.txt", "doc2.txt", "doc1.txt"]);
-    expect(pages).toBe(3);
-
-    expect((await owner.client.get(`${docs(orgId)}?cursor=nimporte-quoi`)).status).toBe(400);
-    expect((await owner.client.get(`${docs(orgId)}?limit=0`)).status).toBe(422);
-    expect((await owner.client.get(`${docs(orgId)}?limit=101`)).status).toBe(422);
-    expect((await owner.client.get(`${docs(orgId)}?limit=abc`)).status).toBe(422);
   });
 
   it("cherche dans le nom sans tenir compte de la casse, et prend % et _ pour des caractères ordinaires", async () => {

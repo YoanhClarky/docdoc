@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { DOCUMENT_KINDS } from "@/lib/document-kinds";
 import { MAX_DOCUMENT_BYTES } from "@/server/config/storage";
 import { cleanName } from "@/server/lib/text";
 
@@ -54,21 +55,37 @@ export const initiateUploadSchema = z.strictObject({
 
 export const completeUploadSchema = z.strictObject({ documentId: id("document") });
 
-/** Le curseur de pagination est opaque pour le client ; sa forme est vérifiée par le service. */
-const cursorSchema = z.string().min(1).max(120, "Curseur invalide");
+export const SORT_FIELDS = ["date", "name", "size"] as const;
+export const MAX_PAGE_SIZE = 100;
 
-export const listDocumentsQuerySchema = z.strictObject({
-  /** « root » : la racine seulement ; un identifiant : ce dossier ; absent : tous les dossiers. */
-  folderId: z.union([z.literal("root"), id("dossier")]).optional(),
-  /** true : les documents de l'archive ; false (défaut) : ceux du stockage de l'offre. */
-  archived: z
-    .enum(["true", "false"], { error: "archived doit valoir true ou false" })
-    .transform((value) => value === "true")
-    .optional(),
-  q: z.string().transform(cleanName).pipe(z.string().max(100, "Recherche trop longue")).optional(),
-  cursor: cursorSchema.optional(),
-  limit: z.coerce.number("limit doit être un nombre").int().min(1, "limit : 1 au minimum").max(100, "limit : 100 au maximum").default(50),
-});
+/** Une date et heure ISO 8601 (« 2026-12-02T00:00:00.000Z »), avec ou sans décalage horaire. */
+const instant = (label: string) => z.iso.datetime({ offset: true, error: `${label} doit être une date ISO 8601` });
+
+export const listDocumentsQuerySchema = z
+  .strictObject({
+    /** « root » : la racine seulement ; un identifiant : ce dossier ; absent : tous les dossiers. */
+    folderId: z.union([z.literal("root"), id("dossier")]).optional(),
+    /** true : les documents de l'archive ; false (défaut) : ceux du stockage de l'offre. */
+    archived: z
+      .enum(["true", "false"], { error: "archived doit valoir true ou false" })
+      .transform((value) => value === "true")
+      .optional(),
+    /** Recherche dans le nom (sans tenir compte de la casse). */
+    q: z.string().transform(cleanName).pipe(z.string().max(100, "Recherche trop longue")).optional(),
+    /** Filtre par type de fichier : pdf, image, video, audio, spreadsheet, document, text, archive, other. */
+    kind: z.enum(DOCUMENT_KINDS, { error: `kind : ${DOCUMENT_KINDS.join(", ")}` }).optional(),
+    /** Filtre par auteur de l'envoi. Un identifiant qui n'est pas celui d'un membre de l'organisation ne renvoie simplement rien. */
+    uploadedBy: id("utilisateur").optional(),
+    /** Documents ajoutés à partir de cet instant (inclus) et jusqu'à celui-ci (inclus). */
+    from: instant("from").optional(),
+    to: instant("to").optional(),
+    sort: z.enum(SORT_FIELDS, { error: `sort : ${SORT_FIELDS.join(", ")}` }).default("date"),
+    order: z.enum(["asc", "desc"], { error: "order : asc ou desc" }).default("desc"),
+    /** Numéro de la page, à partir de 1. */
+    page: z.coerce.number("page doit être un nombre").int("page doit être un entier").min(1, "page : 1 au minimum").max(100_000, "page trop grande").default(1),
+    pageSize: z.coerce.number("pageSize doit être un nombre").int("pageSize doit être un entier").min(1, "pageSize : 1 au minimum").max(MAX_PAGE_SIZE, `pageSize : ${MAX_PAGE_SIZE} au maximum`).default(25),
+  })
+  .refine((query) => !query.from || !query.to || new Date(query.from) <= new Date(query.to), { message: "from doit précéder to", path: ["from"] });
 
 export const updateDocumentSchema = z
   .strictObject({ name: documentNameSchema.optional(), folderId: id("dossier").nullable().optional() })
