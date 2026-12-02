@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { ApiError, api, initialsOf, type MeResponse, type OrganizationSummary, type Usage, type UserView } from "@/lib/api";
+import { ApiError, api, initialsOf, type MeResponse, type OrganizationSummary, type PlanInfo, type Usage, type UserView } from "@/lib/api";
 
 /**
  * La session de l'utilisateur connecté, lue une fois auprès de l'API (`/auth/me`) quand un écran connecté s'ouvre : qui est
@@ -13,7 +13,7 @@ import { ApiError, api, initialsOf, type MeResponse, type OrganizationSummary, t
 type Session =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; user: UserView & { initials: string; firstName: string }; organization: OrganizationSummary | null; usage: Usage | null };
+  | { status: "ready"; user: UserView & { initials: string; firstName: string }; organization: OrganizationSummary | null; usage: Usage | null; plan: PlanInfo | null };
 
 interface SessionApi {
   session: Session;
@@ -40,6 +40,16 @@ async function readUsage(organizationId: string): Promise<Usage | null> {
   }
 }
 
+/** Le forfait n'est lisible que par ceux qui ont le droit de consulter l'abonnement (le propriétaire) : pour les autres, rien n'est affiché. */
+async function readPlan(organizationId: string): Promise<PlanInfo | null> {
+  try {
+    const { subscription } = (await api<{ subscription: { plan: { code: string; name: string }; status: PlanInfo["status"] } }>(`/organizations/${organizationId}/subscription`)).data;
+    return { code: subscription.plan.code, name: subscription.plan.name, status: subscription.status };
+  } catch {
+    return null;
+  }
+}
+
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [session, setSession] = useState<Session>({ status: "loading" });
@@ -54,12 +64,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         const organization = data.organizations.find((candidate) => candidate.id === data.activeOrganizationId) ?? data.organizations[0] ?? null;
         organizationIdRef.current = organization?.id ?? null;
         const usage = organization ? await readUsage(organization.id) : null;
+        const plan = organization ? await readPlan(organization.id) : null;
         if (!alive) return;
         setSession({
           status: "ready",
           user: { ...data.user, initials: initialsOf(data.user.name), firstName: data.user.name.split(/\s+/)[0] ?? data.user.name },
           organization,
           usage,
+          plan,
         });
       })
       .catch((error: unknown) => {

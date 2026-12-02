@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, api, formatBytes, formatDate, kindOf, type DocumentItem, type Usage } from "@/lib/api";
+import { ApiError, api, formatBytes, formatDate, kindOf, planLabel, type DocumentItem, type PlanInfo, type Usage } from "@/lib/api";
 import { uploadFile } from "@/lib/upload";
 
 import { SearchIcon, UploadIcon } from "./icons";
@@ -59,7 +59,7 @@ export function DocumentsDashboard() {
       </Frame>
     );
   }
-  return <Workspace organizationId={session.organization.id} organizationName={session.organization.name} role={session.organization.role} userId={session.user.id} firstName={session.user.firstName} usage={session.usage} />;
+  return <Workspace organizationId={session.organization.id} organizationName={session.organization.name} role={session.organization.role} userId={session.user.id} firstName={session.user.firstName} usage={session.usage} plan={session.plan} />;
 }
 
 function Frame({ children }: { children: React.ReactNode }) {
@@ -111,6 +111,7 @@ function Workspace({
   userId,
   firstName,
   usage,
+  plan,
 }: {
   organizationId: string;
   organizationName: string;
@@ -118,6 +119,7 @@ function Workspace({
   userId: string;
   firstName: string;
   usage: Usage | null;
+  plan: PlanInfo | null;
 }) {
   const { refreshUsage } = useSession();
   const base = `/organizations/${organizationId}`;
@@ -286,7 +288,10 @@ function Workspace({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-[22px] leading-7 font-normal text-ink">Bonjour {firstName}</h2>
-          <p className="mt-1 text-ink-2">Les fichiers de « {organizationName} ».</p>
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-2">
+            <span>Les fichiers de « {organizationName} ».</span>
+            {plan ? <Badge tone={plan.status === "ACTIVE" ? "info" : "warn"}>{planLabel(plan)}</Badge> : null}
+          </p>
         </div>
         <div>
           <input

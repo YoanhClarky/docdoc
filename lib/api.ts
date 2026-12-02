@@ -79,6 +79,13 @@ export interface DocumentItem {
   createdBy: { id: string; name: string } | null;
 }
 
+/** Le forfait de l'organisation, tel que l'affiche l'écran. */
+export interface PlanInfo {
+  code: string;
+  name: string;
+  status: "ACTIVE" | "EXPIRED" | "SUSPENDED" | "CANCELLED";
+}
+
 export interface Usage {
   storage: { limitBytes: number; usedBytes: number; reservedBytes: number; availableBytes: number };
   archive: { status: string; limitBytes: number; usedBytes: number; availableBytes: number } | null;
@@ -86,6 +93,13 @@ export interface Usage {
 }
 
 // ------------------------------------------------------------------ présentation
+
+const PLAN_STATUS_LABELS = { ACTIVE: "actif", EXPIRED: "expiré", SUSPENDED: "suspendu", CANCELLED: "annulé" } as const;
+
+/** « Forfait Starter », ou « Forfait Starter (expiré) » quand l'abonnement n'est plus actif. */
+export function planLabel(plan: PlanInfo): string {
+  return plan.status === "ACTIVE" ? `Forfait ${plan.name}` : `Forfait ${plan.name} (${PLAN_STATUS_LABELS[plan.status]})`;
+}
 
 const UNITS = ["octets", "Ko", "Mo", "Go", "To"] as const;
 

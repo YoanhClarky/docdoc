@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-import { formatBytes } from "@/lib/api";
+import { formatBytes, planLabel } from "@/lib/api";
 
 import { BellIcon, CloseIcon, FolderSharedIcon, HelpIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon } from "./icons";
 import { LogoMark } from "./logo";
@@ -32,6 +32,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { session, logout } = useSession();
   const user = session.status === "ready" ? session.user : null;
   const usage = session.status === "ready" ? session.usage : null;
+  const plan = session.status === "ready" ? session.plan : null;
   const [drawerOpen, setDrawerOpen] = useState(false); // tiroir, sur téléphone
   const [collapsed, setCollapsed] = useState(false); // menu replié, sur grand écran
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -144,7 +145,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {usage ? (
             <div className="mt-auto px-6 pt-6 pb-4">
-              <p className="text-xs font-medium text-ink">Stockage</p>
+              <p className="text-xs font-medium text-ink">Stockage{plan ? ` · ${planLabel(plan)}` : ""}</p>
               <div
                 role="progressbar"
                 aria-label="Espace utilisé"
