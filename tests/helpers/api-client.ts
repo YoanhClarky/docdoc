@@ -128,6 +128,7 @@ export class ApiClient {
 
   get = (path: string, options?: CallOptions) => this.call("GET", path, options);
   post = (path: string, body?: unknown, options: CallOptions = {}) => this.call("POST", path, { ...options, body });
+  put = (path: string, body?: unknown, options: CallOptions = {}) => this.call("PUT", path, { ...options, body });
   patch = (path: string, body?: unknown, options: CallOptions = {}) => this.call("PATCH", path, { ...options, body });
   delete = (path: string, options?: CallOptions) => this.call("DELETE", path, options);
 }

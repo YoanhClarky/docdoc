@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { formatBytes, planLabel } from "@/lib/api";
 
-import { CloseIcon, FolderSharedIcon, GroupIcon, HelpIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon } from "./icons";
+import { CloseIcon, FolderSharedIcon, GroupIcon, HelpIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, SecurityIcon } from "./icons";
 import { LogoMark } from "./logo";
 import { NotificationBell } from "./notification-bell";
 import { useSession } from "./session-provider";
@@ -18,6 +18,10 @@ const NAV = [
   { href: "/team", label: "Équipe", Icon: GroupIcon },
   { href: "/profile", label: "Profil", Icon: PersonIcon },
 ] as const;
+
+/** L'entrée réservée au SUPER_ADMIN de la plateforme : les autres ne la voient pas (et le serveur refuserait de toute façon). */
+const ADMIN_ITEM = { href: "/admin", label: "Administration", Icon: SecurityIcon } as const;
+const isCurrent = (pathname: string, href: string) => pathname === href || (href === "/admin" && pathname.startsWith("/admin"));
 
 const ITEM =
   "group mr-3 flex h-12 items-center gap-6 rounded-r-full pr-4 pl-6 text-sm font-medium text-ink hover:bg-hover aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand";
@@ -39,7 +43,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false); // menu replié, sur grand écran
   const menuButton = useRef<HTMLButtonElement>(null);
 
-  const title = NAV.find((item) => item.href === pathname)?.label ?? "DocDoc";
+  const items = user?.platformRole === "SUPER_ADMIN" ? [...NAV, ADMIN_ITEM] : NAV;
+  const title = items.find((item) => isCurrent(pathname, item.href))?.label ?? "DocDoc";
   const percent = usage && usage.storage.limitBytes > 0 ? Math.min(100, Math.round((usage.storage.usedBytes / usage.storage.limitBytes) * 100)) : 0;
 
   // Échap ferme le tiroir et rend le focus au bouton qui l'a ouvert.
@@ -120,9 +125,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <ul>
-            {NAV.map(({ href, label, Icon }) => (
+            {items.map(({ href, label, Icon }) => (
               <li key={href}>
-                <Link href={href} aria-current={pathname === href ? "page" : undefined} onClick={() => setDrawerOpen(false)} className={ITEM}>
+                <Link href={href} aria-current={isCurrent(pathname, href) ? "page" : undefined} onClick={() => setDrawerOpen(false)} className={ITEM}>
                   <Icon className={ICON} />
                   {label}
                 </Link>

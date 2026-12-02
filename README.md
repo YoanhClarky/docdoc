@@ -4,8 +4,8 @@ Plateforme SaaS multi-organisations de stockage et de partage de fichiers (`docd
 
 | | État |
 | --- | --- |
-| **Frontend** | **Tous les écrans sont branchés sur l'API** : inscription avec code par e-mail, connexion (avec double authentification), tableau de bord (envoyer vers S3, lister avec recherche, filtres, tri et pagination, télécharger, renommer, supprimer, partager avec un ou plusieurs membres), « Partagés avec moi », cloche de notifications, **équipe** (inviter par e-mail, renvoyer, changer un rôle, retirer), acceptation d'une invitation et **profil** (nom, mot de passe, double authentification, appareils connectés). À venir : écrans `/admin` |
-| **Backend** | Fait et testé : socle, base de données, authentification (avec codes par e-mail et double authentification), organisations, rôles et permissions, invitations, offres en francs CFA (avec lots d'utilisateurs et abonnement d'archive), S3, documents, dossiers, quotas et archive. À venir : SUPER_ADMIN (API), partages, historique consultable, e-mails d'abonnement, OpenAPI |
+| **Frontend** | **Tous les écrans sont branchés sur l'API** : inscription avec code par e-mail, connexion (avec double authentification), tableau de bord (envoyer vers S3, lister avec recherche, filtres, tri et pagination, télécharger, renommer, supprimer, partager avec un ou plusieurs membres), « Partagés avec moi », cloche de notifications, **équipe** (inviter par e-mail, renvoyer, changer un rôle, retirer), acceptation d'une invitation, **profil** (nom, mot de passe, double authentification, appareils connectés) et, pour le SUPER_ADMIN seulement, **administration** des abonnements (organisations, offres, lots d'utilisateurs, archive, comptes, journal d'audit) |
+| **Backend** | Fait et testé : socle, base de données, authentification (avec codes par e-mail et double authentification), organisations, rôles et permissions, invitations, offres en francs CFA (avec lots d'utilisateurs et abonnement d'archive), S3, documents, dossiers, quotas et archive, partages et notifications, **administration SUPER_ADMIN** (`/api/v1/admin/**`, journal d'audit). À venir : historique consultable par les organisations, e-mails d'abonnement, OpenAPI |
 
 ## Démarrer
 
@@ -62,6 +62,9 @@ Tous les écrans parlent à l'API : `lib/api.ts` (le client, avec des messages d
 | `/shared` | « Partagés avec moi » |
 | `/team` | l'équipe : membres, rôles, invitations, places occupées |
 | `/profile` | le nom, le mot de passe, la double authentification, les appareils connectés |
+| `/admin` | **SUPER_ADMIN seulement** (double authentification obligatoire) : chiffres de la plateforme, liste des organisations avec recherche et filtres par offre et statut |
+| `/admin/organization?id=` | une organisation : attribuer ou ajuster l'offre, suspendre, réactiver, annuler, lots d'utilisateurs, archive, historique. Jamais le nom ni le contenu des documents |
+| `/admin/users`, `/admin/audit` | les comptes de la plateforme ; le journal d'audit (immuable) |
 
 `app/(auth)/` et `app/(app)/` sont les deux cadres ; `components/` les éléments d'interface.
 

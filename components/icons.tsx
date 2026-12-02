@@ -19,7 +19,8 @@ const make = (d: string) =>
     return <Icon d={d} {...props} />;
   };
 
-export const MenuIcon = make("M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z");
+export const SecurityIcon = make("M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z");
+export const MenuIcon =make("M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z");
 export const SearchIcon = make("M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z");
 export const FilterIcon = make("M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z");
 export const PlusIcon = make("M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z");

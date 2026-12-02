@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -208,8 +208,9 @@ describe("élévation de privilèges", () => {
     expect(await testDb().organizationMember.count({ where: { organizationId: orgId, role: { key: "OWNER" } } })).toBe(1);
   });
 
-  it("n'expose aucune route qui modifie le rôle de plateforme, l'abonnement ou le quota", async () => {
+  it("aucune route d'organisation ne modifie le rôle de plateforme, l'abonnement ou le quota ; l'administration modifie l'abonnement, jamais le rôle de plateforme", async () => {
     const root = join(process.cwd(), "app", "api", "v1");
+    const adminRoot = join(root, "admin") + sep;
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const entry of readdirSync(dir)) {
@@ -223,7 +224,10 @@ describe("élévation de privilèges", () => {
     const writes = /\b(platformRole|storageLimitBytes|maxUsers|subscription\.(create|update|upsert))\b/;
     for (const file of files) {
       const source = readFileSync(file, "utf8");
-      expect(source, relative(process.cwd(), file)).not.toMatch(writes);
+      // Les routes d'administration (SUPER_ADMIN) attribuent les offres : elles passent par un service et sont gardées par le test ci-dessous.
+      // Mais le rôle de plateforme ne s'attribue QUE par la commande du serveur : aucune route, d'administration ou non, ne l'écrit.
+      if (file.startsWith(adminRoot)) expect(source, relative(process.cwd(), file)).not.toMatch(/\bplatformRole\b/);
+      else expect(source, relative(process.cwd(), file)).not.toMatch(writes);
     }
   });
 });
@@ -249,11 +253,39 @@ describe("garde-fous de structure : on ne peut pas oublier l'isolation dans une 
   });
 
   it("toute route sous /organizations/:id passe par requireMembership (ou switchOrganization, qui le fait)", () => {
-    const tenantRoutes = files.filter((file) => /organizations[\\/]\[id\][\\/]/.test(file) || /organizations[\\/]\[id\]\.ts$/.test(file));
+    // Les routes d'administration (app/api/v1/admin/organizations/:id) ne sont pas celles d'un membre : elles ont leur propre garde-fou, plus bas.
+    const adminRoot = join(root, "admin") + sep;
+    const tenantRoutes = files.filter((file) => !file.startsWith(adminRoot) && (/organizations[\\/]\[id\][\\/]/.test(file) || /organizations[\\/]\[id\]\.ts$/.test(file)));
     expect(tenantRoutes.length).toBeGreaterThanOrEqual(8);
     for (const file of tenantRoutes) {
       expect(readFileSync(file, "utf8"), relative(process.cwd(), file)).toMatch(/requireMembership|switchOrganization/);
     }
+  });
+
+  it("toute route d'administration est réservée au SUPER_ADMIN : session, puis requireSuperAdmin avant tout le reste du gestionnaire", () => {
+    const adminRoot = join(root, "admin") + sep;
+    const adminRoutes = files.filter((file) => file.startsWith(adminRoot));
+    expect(adminRoutes.length).toBeGreaterThanOrEqual(11);
+    for (const file of adminRoutes) {
+      const source = readFileSync(file, "utf8");
+      const name = relative(process.cwd(), file);
+      expect(source, name).toMatch(/\bsessionRoute\(/);
+      expect(source, name).not.toMatch(/\bpublicRoute\(/);
+      const handlers = [...source.matchAll(/\bhandler:/g)].length;
+      const guarded = [...source.matchAll(/\bhandler:\s*async\s*\([^)]*\)\s*=>\s*\{\s*requireSuperAdmin\(auth\);/g)].length;
+      expect(handlers, name).toBeGreaterThan(0);
+      expect(guarded, `${name} : chaque gestionnaire doit commencer par requireSuperAdmin(auth)`).toBe(handlers);
+      // Toute écriture exige une adresse vérifiée, et chaque route a sa limite de débit.
+      if (/export const (POST|PUT|PATCH|DELETE)\b/.test(source)) expect(source, name).toMatch(/requireVerifiedEmail:\s*true/);
+      expect(source, name).toMatch(/\blimits:/);
+    }
+  });
+
+  it("le service d'administration ne lit jamais un document : seulement des compteurs", () => {
+    const source = readFileSync(join(process.cwd(), "server", "modules", "admin", "admin.service.ts"), "utf8");
+    expect(source).not.toMatch(/modules\/(documents|storage|shares)\//);
+    expect(source).not.toMatch(/\.document\.(findMany|findFirst|findUnique|findUniqueOrThrow|aggregate|groupBy)\b/);
+    expect(source).not.toMatch(/\b(storageKey|objectKey|presign|getObject)\b/);
   });
 
   it("toute route qui lit un identifiant d'organisation dans l'adresse valide son format (UUID)", () => {

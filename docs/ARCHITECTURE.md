@@ -112,6 +112,17 @@ Identifiants : UUID v7 (colonne `uuid`), sauf `Document` : UUID v4 aléatoire, c
 
 **Liste des documents** : pagination par page (`page`, `pageSize`, total calculé par le serveur), recherche, filtres (type, auteur, période) et tri. Le tri par nom utilise `Document.sortName` (sans accents ni majuscules, nombres complétés de zéros), calculé par le code à la création et au renommage : l'ordre est le même sur toutes les machines, quelle que soit la collation de PostgreSQL. Les types de fichiers sont définis une seule fois (`lib/document-kinds.ts`) et servent à l'écran comme au filtre du serveur ; un test vérifie que les deux donnent le même classement sur la vraie base.
 
+## 6 quater. Administration de la plateforme
+
+`server/modules/admin/admin.service.ts` et les routes `app/api/v1/admin/**` : le SUPER_ADMIN gère les abonnements (offre, lots d'utilisateurs, archive), suspend ou réactive les organisations, consulte les comptes et le journal d'audit. Quatre garanties, chacune vérifiée par un test :
+
+- **Accès** : chaque gestionnaire commence par `requireSuperAdmin(auth)` (rôle de plateforme lu en base à chaque requête + double authentification active). Un test de structure lit tous les fichiers de `app/api/v1/admin` et échoue si un gestionnaire oublie cette ligne, si une écriture n'exige pas une adresse vérifiée ou si une route n'a pas de limite de débit. Le rôle SUPER_ADMIN lui-même ne s'attribue que par la commande du serveur : aucune route ne contient `platformRole`.
+- **Pas d'accès aux documents** : le service ne fait que des `count` sur les documents. Un test lit son code et échoue s'il interroge un document, une clé S3 ou le module de stockage. Le rôle de plateforme n'ouvre aucune organisation : l'API des documents répond `404` à un SUPER_ADMIN qui n'en est pas membre.
+- **Traçabilité** : chaque écriture ajoute une ligne à `AdminAuditLog` dans la même transaction que le changement (la base refuse de modifier ou de supprimer cette table) et une ligne à `SubscriptionHistory` quand l'abonnement change.
+- **Rien n'est détruit** : une rétrogradation, une suspension ou l'annulation d'un lot ou de l'archive bloque les nouveaux envois, archivages ou invitations ; elle ne supprime ni document ni membre.
+
+Côté écran, le menu « Administration » n'apparaît que pour le SUPER_ADMIN (confort : le serveur refuse de toute façon). L'identifiant de l'organisation passe dans l'adresse (`/admin/organization?id=…`) et est lu par le navigateur, pour que la page reste statique.
+
 ## 7. Risques identifiés et réponse
 
 | Risque | Réponse |
@@ -136,4 +147,4 @@ Identifiants : UUID v7 (colonne `uuid`), sauf `Document` : UUID v4 aléatoire, c
 
 ## 8. Hors périmètre de cette phase
 
-Paiements, interface, partages, routes `/admin` (le Super Admin n'a pour l'instant que son script d'attribution ; l'attribution des offres, lots et archives existe en fonctions de service, testées, que ces routes appelleront), envoi en plusieurs parties des fichiers de plus de 5 Gio, envoi réel d'e-mails tant que `MAIL_PASSWORD` n'est pas renseigné (les messages sont alors écrits dans la console du serveur, en développement seulement).
+Paiements (le SUPER_ADMIN enregistre ce qu'il a constaté hors plateforme), accès du SUPER_ADMIN au contenu d'une organisation (il n'existe volontairement aucune procédure), envoi en plusieurs parties des fichiers de plus de 5 Gio, envoi réel d'e-mails tant que `MAIL_PASSWORD` n'est pas renseigné (les messages sont alors écrits dans la console du serveur, en développement seulement).

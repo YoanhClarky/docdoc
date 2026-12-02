@@ -238,6 +238,131 @@ export function roleLabel(role: string): string {
   return ROLE_LABELS[role] ?? role;
 }
 
+// ------------------------------------------------------------------ administration de la plateforme (SUPER_ADMIN)
+
+export type SubscriptionStatus = "ACTIVE" | "EXPIRED" | "SUSPENDED" | "CANCELLED";
+
+export interface AdminDashboard {
+  organizations: { total: number; active: number; suspended: number };
+  users: { total: number; verified: number; superAdmins: number };
+  documents: { available: number; archived: number };
+  storage: { usedBytes: number; archiveUsedBytes: number };
+  plans: Array<{ code: string; name: string; organizations: number }>;
+  expiringSoon: number;
+  archives: number;
+}
+
+export interface AdminOrganizationRow {
+  id: string;
+  name: string;
+  slug: string;
+  contactEmail: string;
+  status: "ACTIVE" | "SUSPENDED";
+  createdAt: string;
+  owner: { name: string; email: string } | null;
+  members: number;
+  plan: { code: string; name: string } | null;
+  subscriptionStatus: SubscriptionStatus | null;
+  endsAt: string | null;
+  storageLimitBytes: number | null;
+  storageUsedBytes: number;
+  maxUsers: number | null;
+  hasArchive: boolean;
+}
+
+export interface AdminSeatPack {
+  id: string;
+  packCode: string;
+  seats: number;
+  price: number;
+  status: string;
+  startsAt: string;
+  endsAt: string | null;
+  adminNotes: string | null;
+}
+
+export interface AdminOrganizationDetail {
+  organization: { id: string; name: string; slug: string; contactEmail: string; status: "ACTIVE" | "SUSPENDED"; createdAt: string };
+  owners: Array<{ name: string; email: string }>;
+  counts: { members: number; pendingInvitations: number; documents: number; archivedDocuments: number };
+  usage: { usedBytes: number; reservedBytes: number; archiveUsedBytes: number };
+  subscription: {
+    plan: { code: string; name: string };
+    status: SubscriptionStatus;
+    startsAt: string;
+    endsAt: string | null;
+    storageLimitBytes: number;
+    maxUsers: number;
+    features: string[];
+    adminNotes: string | null;
+  } | null;
+  effective: { maxUsers: number; extraSeats: number; archiveActive: boolean; archiveLimitBytes: number };
+  seatPacks: AdminSeatPack[];
+  archive: { tierCode: string | null; status: string; storageLimitBytes: number; startsAt: string; endsAt: string | null; adminNotes: string | null } | null;
+}
+
+export interface AdminHistoryItem {
+  id: string;
+  kind: string;
+  previous: Record<string, unknown> | null;
+  next: Record<string, unknown> | null;
+  reason: string | null;
+  changedBy: string | null;
+  createdAt: string;
+}
+
+export interface AdminUserRow {
+  id: string;
+  name: string;
+  email: string;
+  status: string;
+  platformRole: "USER" | "SUPER_ADMIN";
+  emailVerified: boolean;
+  twoFactorEnabled: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+  organizations: number;
+}
+
+export interface AdminAuditItem {
+  id: string;
+  action: string;
+  admin: { id: string; name: string };
+  targetType: string | null;
+  targetId: string | null;
+  organizationName: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+const SUBSCRIPTION_STATUS_LABELS: Record<string, string> = { ACTIVE: "Actif", EXPIRED: "Expiré", SUSPENDED: "Suspendu", CANCELLED: "Annulé" };
+export const subscriptionStatusLabel = (status: string | null) => (status ? (SUBSCRIPTION_STATUS_LABELS[status] ?? status) : "Aucun abonnement");
+
+export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  "organization.status_changed": "Statut de l'organisation",
+  "subscription.assigned": "Offre attribuée",
+  "subscription.updated": "Abonnement modifié",
+  "seat_pack.granted": "Lot d'utilisateurs ajouté",
+  "seat_pack.cancelled": "Lot d'utilisateurs annulé",
+  "archive.set": "Archive modifiée",
+};
+
+/** Les prix sont des francs CFA entiers : « 15 000 FCFA ». */
+export function formatFcfa(amount: number): string {
+  return `${new Intl.NumberFormat("fr-FR").format(amount)} FCFA`;
+}
+
+const SIZE_UNITS = { Mo: 1024 ** 2, Go: 1024 ** 3, To: 1024 ** 4 } as const;
+export type SizeUnit = keyof typeof SIZE_UNITS;
+
+/** « 20 » + « Go » donne des octets entiers ; null si la saisie n'est pas un nombre positif. Virgule ou point acceptés. */
+export function sizeToBytes(value: string, unit: SizeUnit): number | null {
+  const number = Number(value.trim().replace(",", "."));
+  if (!value.trim() || !Number.isFinite(number) || number <= 0) return null;
+  const bytes = Math.round(number * SIZE_UNITS[unit]);
+  return Number.isSafeInteger(bytes) ? bytes : null;
+}
+
 /** Lit `meta` d'une réponse paginée. */
 export function pageMeta(meta: Record<string, unknown>): PageMeta {
   return { page: Number(meta["page"] ?? 1), pageSize: Number(meta["pageSize"] ?? 25), total: Number(meta["total"] ?? 0), totalPages: Math.max(1, Number(meta["totalPages"] ?? 1)) };

@@ -155,6 +155,33 @@ Une notification est écrite dans la **même transaction** que l'événement qui
 | `POST /notifications/:id/read` | | `200`. Sans effet si déjà lue ; la notification d'un autre utilisateur donne `404` |
 | `POST /notifications/read-all` | | `200 { marked }` |
 
+## Administration de la plateforme (SUPER_ADMIN)
+
+Réservée au rôle de plateforme `SUPER_ADMIN`, qui s'attribue **uniquement** par la commande du serveur (`npm run admin:grant-super-admin`), jamais par une route. Chaque route commence par `requireSuperAdmin` : le rôle est relu en base à chaque requête (le retirer coupe l'accès tout de suite) et la **double authentification doit être active** (`TWO_FACTOR_MANDATORY` sinon). Un utilisateur ordinaire, même propriétaire d'une organisation, reçoit `403` ; sans session, `401`. Ces routes ne passent pas par `requireMembership` : le rôle de plateforme n'ouvre **aucune** organisation (`GET /organizations/:id/documents` répond `404` à un SUPER_ADMIN qui n'en est pas membre).
+
+**Ce que l'administration ne montre jamais** : le nom, le contenu ou la clé S3 d'un document (seulement des compteurs), un mot de passe, un secret ou un jeton. Un test lit le code du service pour vérifier qu'il n'interroge pas les documents.
+
+**Chaque écriture est inscrite dans le journal d'audit** (`AdminAuditLog`, que la base refuse de modifier ou de supprimer), **dans la même transaction** que le changement : pas de changement sans trace, ni de trace sans changement. Les écritures exigent une adresse vérifiée ; chaque route est limitée à 600 appels par 10 minutes et par administrateur. Les tailles sont en **octets**. Les paiements se font hors plateforme : ces routes enregistrent ce que l'administrateur a constaté. Le champ facultatif `reason` (300 caractères) est gardé dans l'historique et le journal ; `notes` (1 000 caractères) est une note interne, **jamais montrée à l'organisation**.
+
+| Route | Corps ou paramètres | Effet |
+| --- | --- | --- |
+| `GET /admin/dashboard` | | `{ dashboard }` : organisations (total, actives, suspendues), comptes, documents (compteurs), stockage utilisé, répartition des offres, abonnements à renouveler sous 30 jours |
+| `GET /admin/organizations` | `q` (nom, identifiant, e-mail de contact), `plan`, `status` (`ACTIVE`, `SUSPENDED`), `page`, `pageSize` (100 au plus, 25 par défaut) | `{ organizations: [{ id, name, owner, members, plan, subscriptionStatus, endsAt, storageUsedBytes, storageLimitBytes, maxUsers, hasArchive, status }] }`, `meta` de pagination |
+| `GET /admin/organizations/:id` | | `{ organization }` : abonnement, lots, archive, usage, compteurs, droits réels (`effective`). `404` si inconnue |
+| `PATCH /admin/organizations/:id/status` | `{ status: "ACTIVE" \| "SUSPENDED", reason? }` | Suspend ou réactive. Une organisation suspendue ne modifie ni ne télécharge plus rien, et ses sessions perdent leur organisation active. `409` si l'état est déjà celui demandé |
+| `POST /admin/organizations/:id/subscription` | `{ planCode, endsAt?, storageLimitBytes?, maxUsers?, features?, notes?, reason? }` | Attribue ou change l'offre (`201`). Les limites de l'offre sont **copiées** dans l'abonnement ; les champs facultatifs les personnalisent, et sont **obligatoires pour Enterprise** (`422`). Sans personnalisation, celle d'une attribution précédente est effacée. Une rétrogradation ne supprime rien |
+| `PATCH /admin/organizations/:id/subscription` | `{ status?: "ACTIVE" \| "SUSPENDED" \| "CANCELLED", endsAt? (ISO ou `null`), storageLimitBytes?, maxUsers?, features?, notes?, reason? }`, au moins un champ | Suspend, réactive, annule, change la date de fin ou les limites. `404` si l'organisation n'a pas d'abonnement |
+| `GET /admin/organizations/:id/subscription-history` | | `{ history: [{ kind: PLAN \| SEATS \| ARCHIVE, previous, next, reason, changedBy, createdAt }] }`, du plus récent au plus ancien |
+| `POST /admin/organizations/:id/seat-packs` | `{ packCode: "SEATS_5" \| "SEATS_20", endsAt?, notes? }` | Ajoute un lot d'utilisateurs (`201`) |
+| `DELETE /admin/organizations/:id/seat-packs/:grantId` | | Annule un lot. Les membres présents restent ; seules les nouvelles invitations sont bloquées. `404` si le lot n'est pas celui de cette organisation |
+| `PUT /admin/organizations/:id/archive` | `{ tierCode?, storageLimitBytes?, status?, endsAt?, notes? }`, un palier **ou** une taille | Attribue ou modifie l'abonnement d'archive. Réduire ou annuler ne supprime rien : l'archivé reste téléchargeable |
+| `GET /admin/users` | `q` (nom, e-mail), `page`, `pageSize` | `{ users: [{ id, name, email, platformRole, emailVerified, twoFactorEnabled, organizations, createdAt, lastLoginAt }] }` |
+| `GET /admin/audit-logs` | `action`, `page`, `pageSize` | `{ logs: [{ action, admin, targetType, targetId, organizationName, metadata, createdAt }] }`, du plus récent au plus ancien |
+
+Actions du journal : `organization.status_changed`, `subscription.assigned`, `subscription.updated`, `seat_pack.granted`, `seat_pack.cancelled`, `archive.set`. Chaque entrée porte l'administrateur, l'organisation visée, son adresse IP et des métadonnées sans secret (de, vers, limites, motif).
+
+Écrans correspondants (visibles du seul SUPER_ADMIN, menu « Administration ») : `/admin` (chiffres, liste avec recherche et filtres), `/admin/organization?id=…` (attribuer, ajuster, suspendre, lots, archive, historique), `/admin/users`, `/admin/audit`.
+
 ## Codes d'erreur
 
 | Code | Statut | Quand |
@@ -217,4 +244,4 @@ Les prix sont en **francs CFA (XOF)**, sans centimes. HYPOTHÈSE à confirmer : 
 
 **Archive** (abonnement séparé, stockage séparé) : un premier palier de **500 Mo**, ses prix et les paliers suivants ne sont **pas encore définis** (`price: null` dans `GET /plans`). Le SUPER_ADMIN peut attribuer une taille libre.
 
-(1 Go = 1024 Mo.) Aucun paiement dans DocDoc : un SUPER_ADMIN attribue l'offre, les lots et l'archive après avoir constaté le paiement (fonctions `assignDefaultPlan`, `grantSeatPack`, `cancelSeatPack`, `setArchiveSubscription` de `subscription.service.ts`, que les routes `/admin` appelleront). Starter est attribué automatiquement à toute nouvelle organisation. Les fonctionnalités de chaque offre sont dans `server/config/plans.ts`. Une invitation en attente occupe une place. Après une rétrogradation au-dessus de la limite, rien n'est supprimé : les nouvelles invitations et les nouveaux envois sont bloqués et `overLimits.users` passe à `true`.
+(1 Go = 1024 Mo.) Aucun paiement dans DocDoc : un SUPER_ADMIN attribue l'offre, les lots et l'archive après avoir constaté le paiement (fonctions `assignDefaultPlan`, `grantSeatPack`, `cancelSeatPack`, `setArchiveSubscription` de `subscription.service.ts`, qu'appellent les routes `/admin/...`, voir la section « Administration de la plateforme »). Starter est attribué automatiquement à toute nouvelle organisation. Les fonctionnalités de chaque offre sont dans `server/config/plans.ts`. Une invitation en attente occupe une place. Après une rétrogradation au-dessus de la limite, rien n'est supprimé : les nouvelles invitations et les nouveaux envois sont bloqués et `overLimits.users` passe à `true`.
