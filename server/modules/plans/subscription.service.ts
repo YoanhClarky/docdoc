@@ -3,16 +3,19 @@ import {
   BILLING_PERIOD,
   CURRENCY,
   DEFAULT_PLAN,
+  DEFAULT_PLAN_DURATION_MONTHS,
   PLANS,
   PLAN_CONFIG_VERSION,
   SEAT_PACKS,
   SEAT_PACK_CODES,
+  SUBSCRIPTION_WARNING_DAYS,
   ARCHIVE_TIER_CODES,
   type ArchiveTierCode,
   type SeatPackCode,
 } from "@/server/config/plans";
 import { getDb, type Db, type Tx } from "@/server/db/client";
 import type { Prisma } from "@/server/generated/prisma/client";
+import { addMonths } from "@/server/lib/dates";
 import { AppError } from "@/server/lib/errors";
 
 import { getEntitlements } from "./entitlements.service";
@@ -36,8 +39,12 @@ export function snapshotOf(subscription: { status: string; storageLimitBytes: bi
   };
 }
 
-/** Attribue Starter à une organisation qui vient d'être créée, dans la transaction de sa création. */
-export async function assignDefaultPlan(tx: Tx, organizationId: string, now = new Date()): Promise<void> {
+/**
+ * Attribue Starter à une organisation qui vient d'être créée, dans la transaction de sa création. L'abonnement se termine un mois plus tard
+ * (`DEFAULT_PLAN_DURATION_MONTHS`) : ensuite l'organisation est « expirée » (rien n'est supprimé) jusqu'à ce qu'un SUPER_ADMIN attribue une offre.
+ * `options.withoutEndDate` : pour les comptes fictifs de développement, qui ne doivent pas expirer.
+ */
+export async function assignDefaultPlan(tx: Tx, organizationId: string, now = new Date(), options: { withoutEndDate?: boolean } = {}): Promise<void> {
   const plan = await tx.plan.findUniqueOrThrow({ where: { code: DEFAULT_PLAN } });
   const definition = PLANS[DEFAULT_PLAN];
   const subscription = await tx.subscription.create({
@@ -46,6 +53,7 @@ export async function assignDefaultPlan(tx: Tx, organizationId: string, now = ne
       planId: plan.id,
       status: "ACTIVE",
       startsAt: now,
+      endsAt: options.withoutEndDate ? null : addMonths(now, DEFAULT_PLAN_DURATION_MONTHS),
       storageLimitBytes: plan.storageLimitBytes ?? BigInt(definition.storageLimitBytes ?? 0),
       maxUsers: plan.maxUsers ?? definition.maxUsers ?? 0,
       features: plan.features,
@@ -257,4 +265,86 @@ export async function getSubscriptionView(organizationId: string, db: Db = getDb
         : { status: entitlements.archive.status, tierCode: entitlements.archive.tierCode, storageLimitBytes: entitlements.archive.storageLimitBytes, endsAt: entitlements.archive.endsAt },
     overLimits: { users: members > entitlements.maxUsers },
   };
+}
+
+// ------------------------------------------------------------------ ce que voit un simple membre
+
+/**
+ * Ce que TOUS les membres voient de l'abonnement : son état et sa date de fin, rien d'autre (ni l'offre, ni les limites, ni l'historique,
+ * réservés au propriétaire et aux administrateurs). Assez pour comprendre pourquoi un envoi est refusé et pour prévenir l'équipe à temps.
+ */
+export interface SubscriptionSummary {
+  status: "ACTIVE" | "EXPIRED" | "SUSPENDED" | "CANCELLED";
+  endsAt: Date | null;
+  /** Jours restants, arrondis au jour supérieur ; null sans date de fin ; 0 une fois la date passée. */
+  daysRemaining: number | null;
+  /** Vrai si l'abonnement est actif et se termine dans `SUBSCRIPTION_WARNING_DAYS` jours ou moins. */
+  expiringSoon: boolean;
+}
+
+export async function getSubscriptionSummary(organizationId: string, db: Db = getDb(), now = new Date()): Promise<SubscriptionSummary | null> {
+  const entitlements = await getEntitlements(organizationId, db, now);
+  if (entitlements.planCode === "NONE") return null;
+  const endsAt = entitlements.endsAt;
+  const daysRemaining = endsAt ? Math.max(0, Math.ceil((endsAt.getTime() - now.getTime()) / 86_400_000)) : null;
+  return { status: entitlements.status, endsAt, daysRemaining, expiringSoon: entitlements.status === "ACTIVE" && daysRemaining !== null && daysRemaining <= SUBSCRIPTION_WARNING_DAYS };
+}
+
+// ------------------------------------------------------------------ l'historique, pour le propriétaire et les administrateurs
+
+export interface OrganizationHistoryItem {
+  id: string;
+  kind: "PLAN" | "SEATS" | "ARCHIVE";
+  createdAt: Date;
+  /** AUTOMATIC : attribuée à la création de l'organisation ; PLATFORM : décidée par DocDoc. Jamais le nom de la personne ni son motif (internes). */
+  source: "AUTOMATIC" | "PLATFORM";
+  previous: Record<string, string | number | null> | null;
+  next: Record<string, string | number | null>;
+}
+
+const asObject = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
+const asText = (value: unknown): string | null => (typeof value === "string" ? value : null);
+const asSize = (value: unknown): number | null => (typeof value === "string" || typeof value === "number" ? Number(value) : null);
+const asCount = (value: unknown): number | null => (typeof value === "number" ? value : null);
+
+/** Ne garde de chaque instantané que ce que l'organisation peut voir, avec des noms lisibles au lieu des codes. */
+function publicSnapshot(kind: OrganizationHistoryItem["kind"], raw: unknown): Record<string, string | number | null> | null {
+  const value = asObject(raw);
+  if (!value) return null;
+  if (kind === "PLAN") {
+    const code = asText(value["plan"]);
+    return {
+      plan: code && code in PLANS ? PLANS[code as keyof typeof PLANS].name : code,
+      status: asText(value["status"]),
+      storageLimitBytes: asSize(value["storageLimitBytes"]),
+      maxUsers: asCount(value["maxUsers"]),
+      endsAt: asText(value["endsAt"]),
+    };
+  }
+  if (kind === "SEATS") {
+    const code = asText(value["pack"]);
+    return { pack: code && code in SEAT_PACKS ? SEAT_PACKS[code as SeatPackCode].name : code, seats: asCount(value["seats"]), status: asText(value["status"]) };
+  }
+  const tier = asText(value["tier"]);
+  return {
+    tier: tier && tier in ARCHIVE_TIERS ? ARCHIVE_TIERS[tier as ArchiveTierCode].name : tier,
+    status: asText(value["status"]),
+    storageLimitBytes: asSize(value["storageLimitBytes"]),
+    endsAt: asText(value["endsAt"]),
+  };
+}
+
+export async function listOrganizationHistory(organizationId: string, db: Db = getDb(), limit = 50): Promise<OrganizationHistoryItem[]> {
+  const rows = await db.subscriptionHistory.findMany({ where: { organizationId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit });
+  return rows.map((row) => {
+    const kind: OrganizationHistoryItem["kind"] = row.kind === "SEATS" || row.kind === "ARCHIVE" ? row.kind : "PLAN";
+    return {
+      id: row.id,
+      kind,
+      createdAt: row.createdAt,
+      source: row.changedById === null ? ("AUTOMATIC" as const) : ("PLATFORM" as const),
+      previous: publicSnapshot(kind, row.previous),
+      next: publicSnapshot(kind, row.next) ?? {},
+    };
+  });
 }

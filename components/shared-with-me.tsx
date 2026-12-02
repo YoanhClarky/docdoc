@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, KIND_LABELS, api, formatBytes, formatDate, kindOf, pageMeta, type PageMeta, type SharedItem } from "@/lib/api";
 
+import { FileName } from "./file-name";
 import { ArrowUpwardIcon, SearchIcon } from "./icons";
 import { Pagination } from "./pagination";
 import { useSession } from "./session-provider";
@@ -196,10 +197,10 @@ function SharedTable({ organizationId }: { organizationId: string }) {
                 ? items.map((item) => (
                     <tr key={item.share.id} className={TR}>
                       <td className={`${TD} max-w-0`}>
-                        <button type="button" onClick={() => void download(item)} disabled={busyId === item.share.id} className={`${LINK} inline-block py-1.5 text-left break-all disabled:opacity-50`} title="Télécharger">
-                          {item.document.name}
+                        <button type="button" onClick={() => void download(item)} disabled={busyId === item.share.id} className={`${LINK} block max-w-full py-1.5 text-left disabled:opacity-50`} title={`${item.document.name} : cliquer pour télécharger`}>
+                          <FileName name={item.document.name} />
                         </button>
-                        {item.share.message ? <p className="mt-0.5 text-sm text-ink-2 italic">« {item.share.message} »</p> : null}
+                        {item.share.message ? <p className="mt-0.5 line-clamp-2 text-sm break-words text-ink-2 italic" title={item.share.message}>« {item.share.message} »</p> : null}
                         <p className="mt-0.5 text-xs text-ink-2 sm:hidden">
                           {item.share.sharedBy?.name ?? "—"} · {formatBytes(item.document.sizeBytes)}
                         </p>

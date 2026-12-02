@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { getEnv, resetEnvForTests } from "@/server/config/env";
 import { decryptSecret, encryptSecret, hmac, normalizeBackupCode, randomBackupCode, randomDigits, randomToken, safeEqual, sha256 } from "@/server/lib/crypto";
+import { addMonths } from "@/server/lib/dates";
 import { assertAcceptablePassword, hashPassword, needsRehash, verifyPassword } from "@/server/lib/password";
 import { FailureTracker, RateLimiter, lockDurationSeconds } from "@/server/lib/rate-limit";
 import { cleanName, maskEmail, normalizeEmail, slugify } from "@/server/lib/text";
@@ -138,6 +139,28 @@ describe("limiteur de débit", () => {
     expect(tracker.lockRemainingSeconds("x@y.fr", now + 61_000)).toBe(0);
     tracker.clear("x@y.fr");
     expect(tracker.recordFailure("x@y.fr", now).failures).toBe(1);
+  });
+});
+
+describe("dates : ajouter des mois civils", () => {
+  const iso = (value: string, months = 1) => addMonths(new Date(value), months).toISOString();
+
+  it("ajoute un mois en gardant le jour et l'heure", () => {
+    expect(iso("2026-12-02T23:01:05.000Z")).toBe("2027-01-02T23:01:05.000Z"); // passage d'année
+    expect(iso("2026-03-15T08:00:00.000Z")).toBe("2026-04-15T08:00:00.000Z");
+  });
+
+  it("ne déborde jamais sur le mois suivant : le 31 janvier plus un mois est la fin de février", () => {
+    expect(iso("2027-01-31T10:00:00.000Z")).toBe("2027-02-28T10:00:00.000Z");
+    expect(iso("2028-01-31T10:00:00.000Z")).toBe("2028-02-29T10:00:00.000Z"); // année bissextile
+    expect(iso("2026-03-31T10:00:00.000Z")).toBe("2026-04-30T10:00:00.000Z");
+    expect(iso("2026-08-31T10:00:00.000Z")).toBe("2026-09-30T10:00:00.000Z");
+  });
+
+  it("sait aussi ajouter plusieurs mois, et ne modifie pas la date d'origine", () => {
+    const origin = new Date("2026-11-30T00:00:00.000Z");
+    expect(addMonths(origin, 3).toISOString()).toBe("2027-02-28T00:00:00.000Z");
+    expect(origin.toISOString()).toBe("2026-11-30T00:00:00.000Z");
   });
 });
 

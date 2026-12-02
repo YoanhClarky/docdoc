@@ -124,7 +124,9 @@ export function NotificationBell() {
                 <button type="button" onClick={() => void openItem(item)} className={`flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-hover ${item.read ? "" : "bg-brand-soft/40"}`}>
                   <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${item.read ? "bg-transparent" : "bg-brand"}`} />
                   <span className="min-w-0 flex-1">
-                    <span className={`block ${item.read ? "text-ink-2" : "font-medium text-ink"}`}>{item.text}</span>
+                    <span className={`line-clamp-2 break-words ${item.read ? "text-ink-2" : "font-medium text-ink"}`} title={item.text}>
+                      {item.text}
+                    </span>
                     {item.message ? <span className="mt-0.5 block text-sm text-ink-2 italic">« {item.message} »</span> : null}
                     <span className="mt-0.5 block text-xs text-ink-2">{formatDate(item.createdAt)}</span>
                     {item.read ? null : <span className="sr-only">Non lue</span>}

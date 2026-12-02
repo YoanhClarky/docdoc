@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, DOCUMENT_KINDS, KIND_LABELS, api, formatBytes, formatDate, kindOf, pageMeta, planLabel, roleLabel, type DocumentItem, type DocumentKind, type MemberItem, type PageMeta, type PlanInfo, type Usage } from "@/lib/api";
 import { uploadFile } from "@/lib/upload";
 
+import { FileName } from "./file-name";
 import { ArrowUpwardIcon, FilterIcon, SearchIcon, UploadIcon } from "./icons";
 import { Modal } from "./modal";
 import { Pagination } from "./pagination";
@@ -643,11 +644,15 @@ function Workspace({
                 ? documents.map((item) => (
                     <tr key={item.id} className={`${TR} h-[53px]`}>
                       <td className={`${TD} max-w-0`}>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button type="button" onClick={() => void download(item)} disabled={busyId === item.id} className={`${LINK} inline-block py-1.5 text-left break-all disabled:opacity-50`} title="Télécharger">
-                            {item.name}
+                        <div className="flex items-center gap-2">
+                          <button type="button" onClick={() => void download(item)} disabled={busyId === item.id} className={`${LINK} min-w-0 py-1.5 text-left disabled:opacity-50`} title={`${item.name} : cliquer pour télécharger`}>
+                            <FileName name={item.name} />
                           </button>
-                          {item.createdBy?.id !== userId && role === "MEMBER" ? <Badge tone="info">Partagé avec moi</Badge> : null}
+                          {item.createdBy?.id !== userId && role === "MEMBER" ? (
+                            <span className="shrink-0">
+                              <Badge tone="info">Partagé avec moi</Badge>
+                            </span>
+                          ) : null}
                         </div>
                         {/* Sur téléphone, la taille, la date et les actions passent sous le nom : le tableau ne défile pas de côté. */}
                         <div className="mt-0.5 text-xs text-ink-2 sm:hidden">

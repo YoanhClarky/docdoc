@@ -28,6 +28,15 @@ export const CURRENCY = "XOF";
  */
 export const BILLING_PERIOD = "MONTH";
 
+/**
+ * Durée, en mois, de l'offre attribuée automatiquement à la création d'une organisation : au bout d'un mois, Starter expire et un SUPER_ADMIN
+ * doit attribuer (ou renouveler) une offre. Les organisations déjà créées ne sont pas touchées.
+ */
+export const DEFAULT_PLAN_DURATION_MONTHS = 1;
+
+/** Un abonnement qui se termine dans ce nombre de jours (ou moins) est signalé à tous les membres de l'organisation. */
+export const SUBSCRIPTION_WARNING_DAYS = 7;
+
 export const FEATURES = [
   "BASIC_SHARING",
   "TEMPORARY_LINKS",

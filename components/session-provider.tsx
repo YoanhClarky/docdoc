@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { ApiError, api, initialsOf, type MeResponse, type OrganizationSummary, type PlanInfo, type Usage, type UserView } from "@/lib/api";
+import { ApiError, api, initialsOf, type MeResponse, type OrganizationSummary, type PlanInfo, type SubscriptionSummary, type Usage, type UserView } from "@/lib/api";
 
 /**
  * La session de l'utilisateur connecté, lue une fois auprès de l'API (`/auth/me`) quand un écran connecté s'ouvre : qui est
@@ -13,7 +13,16 @@ import { ApiError, api, initialsOf, type MeResponse, type OrganizationSummary, t
 type Session =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; user: UserView & { initials: string; firstName: string }; organization: OrganizationSummary | null; usage: Usage | null; plan: PlanInfo | null };
+  | {
+      status: "ready";
+      user: UserView & { initials: string; firstName: string };
+      organization: OrganizationSummary | null;
+      usage: Usage | null;
+      /** Le forfait : seulement pour ceux qui ont le droit de consulter l'abonnement (propriétaire et administrateurs). */
+      plan: PlanInfo | null;
+      /** L'état et la date de fin de l'abonnement : pour tous les membres, pour les avertir à temps. */
+      subscription: SubscriptionSummary | null;
+    };
 
 interface SessionApi {
   session: Session;
@@ -42,7 +51,16 @@ async function readUsage(organizationId: string): Promise<Usage | null> {
   }
 }
 
-/** Le forfait n'est lisible que par ceux qui ont le droit de consulter l'abonnement (le propriétaire) : pour les autres, rien n'est affiché. */
+/** L'état de l'abonnement et sa date de fin : lisibles par tous les membres (c'est ce qui permet d'avertir à temps). */
+async function readSummary(organizationId: string): Promise<SubscriptionSummary | null> {
+  try {
+    return (await api<{ summary: SubscriptionSummary }>(`/organizations/${organizationId}/subscription/summary`)).data.summary;
+  } catch {
+    return null;
+  }
+}
+
+/** Le forfait n'est lisible que par ceux qui ont le droit de consulter l'abonnement (propriétaire et administrateurs) : pour les autres, rien n'est affiché. */
 async function readPlan(organizationId: string): Promise<PlanInfo | null> {
   try {
     const { subscription } = (await api<{ subscription: { plan: { code: string; name: string }; status: PlanInfo["status"] } }>(`/organizations/${organizationId}/subscription`)).data;
@@ -65,8 +83,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       .then(async ({ data }) => {
         const organization = data.organizations.find((candidate) => candidate.id === data.activeOrganizationId) ?? data.organizations[0] ?? null;
         organizationIdRef.current = organization?.id ?? null;
-        const usage = organization ? await readUsage(organization.id) : null;
-        const plan = organization ? await readPlan(organization.id) : null;
+        // Trois lectures indépendantes : en parallèle, l'écran n'attend que la plus lente au lieu de leur somme.
+        const [usage, plan, subscription] = organization ? await Promise.all([readUsage(organization.id), readPlan(organization.id), readSummary(organization.id)]) : [null, null, null];
         if (!alive) return;
         setSession({
           status: "ready",
@@ -74,6 +92,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
           organization,
           usage,
           plan,
+          subscription,
         });
       })
       .catch((error: unknown) => {

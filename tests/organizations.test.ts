@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import { PERMISSIONS, ROLES, ROLE_KEYS } from "@/server/config/permissions";
+import { addMonths } from "@/server/lib/dates";
 import { createSession } from "@/server/modules/auth/session.service";
 import { clearPermissionCache } from "@/server/modules/permissions/authorization.service";
 
@@ -37,12 +38,19 @@ describe("création d'une organisation", () => {
     expect(subscription.maxUsers).toBe(2);
     expect([...subscription.features].sort()).toEqual(["BASIC_SHARING", "TEMPORARY_LINKS"]);
     expect(subscription.assignedById).toBeNull();
+    // Le forfait par défaut se termine un mois après la création de l'organisation.
+    expect(subscription.endsAt).not.toBeNull();
+    expect(subscription.endsAt!.getTime()).toBe(addMonths(subscription.startsAt, 1).getTime());
+    const days = (subscription.endsAt!.getTime() - subscription.startsAt.getTime()) / 86_400_000;
+    expect(days).toBeGreaterThanOrEqual(28);
+    expect(days).toBeLessThanOrEqual(31);
 
     expect(await db.storageUsage.findUniqueOrThrow({ where: { organizationId: created.id } })).toMatchObject({ usedBytes: BigInt(0), reservedBytes: BigInt(0) });
     const history = await db.subscriptionHistory.findMany({ where: { organizationId: created.id } });
     expect(history).toHaveLength(1);
     expect(history[0]!.previous).toBeNull();
     expect(history[0]!.changedById).toBeNull();
+    expect(history[0]!.next).toMatchObject({ plan: "STARTER", endsAt: subscription.endsAt!.toISOString() }); // la date de fin est dans l'historique
 
     const session = await db.session.findFirstOrThrow({ where: { userId: user.id } });
     expect(session.activeOrganizationId).toBe(created.id);
@@ -211,8 +219,10 @@ describe("rôles et permissions", () => {
     expect(ROLES.MEMBER.permissions).toEqual(["organization.read", "members.read", "documents.read", "documents.upload", "documents.download"]);
     // le membre ne gère pas les documents des autres, n'archive pas, ne touche pas aux dossiers
     for (const permission of ["documents.manage", "documents.archive", "folders.manage"] as const) expect(ROLES.MEMBER.permissions).not.toContain(permission);
-    // ce qui touche à l'organisation, aux rôles et à l'abonnement n'est jamais à l'ADMIN
-    for (const permission of ["organization.update", "members.update_role", "subscription.read"] as const) expect(ROLES.ADMIN.permissions).not.toContain(permission);
+    // modifier l'organisation et les rôles n'est jamais à l'ADMIN ; il CONSULTE l'abonnement (offre, limites, historique), comme le propriétaire
+    for (const permission of ["organization.update", "members.update_role"] as const) expect(ROLES.ADMIN.permissions).not.toContain(permission);
+    expect(ROLES.ADMIN.permissions).toContain("subscription.read");
+    expect(ROLES.MEMBER.permissions).not.toContain("subscription.read");
   });
 
   async function team() {

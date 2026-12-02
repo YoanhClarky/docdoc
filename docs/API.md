@@ -51,7 +51,7 @@ Parcours d'inscription : `register` → l'utilisateur reçoit un code → `verif
 
 | Route | Permission | Corps | Réponse |
 | --- | --- | --- | --- |
-| `POST /organizations` | e-mail vérifié | `name`, `contactEmail` (facultatif) | `201 { organization }`. L'utilisateur est OWNER, Starter est attribué, l'organisation devient active. 5 organisations au plus par propriétaire |
+| `POST /organizations` | e-mail vérifié | `name`, `contactEmail` (facultatif) | `201 { organization }`. L'utilisateur est OWNER, Starter est attribué **pour un mois** (`endsAt` = création + 1 mois civil, `DEFAULT_PLAN_DURATION_MONTHS`), l'organisation devient active. 5 organisations au plus par propriétaire |
 | `GET /organizations` | | | les organisations de l'utilisateur |
 | `GET /organizations/:id` | `organization.read` | | `{ organization }` |
 | `PATCH /organizations/:id` | `organization.update` | `name`, `contactEmail`, `settings` (au moins un) | `{ organization }`. Le `slug` ne change jamais |
@@ -59,7 +59,9 @@ Parcours d'inscription : `register` → l'utilisateur reçoit un code → `verif
 | `GET /organizations/:id/members` | `members.read` | | `{ members: [{ id, userId, name, email, role, joinedAt }] }` (`email` : `null` sauf pour OWNER et ADMIN) |
 | `PATCH /organizations/:id/members/:memberId` | `members.update_role` | `role` : `ADMIN` ou `MEMBER` | `{ member }`. Le rôle du propriétaire ne change pas |
 | `DELETE /organizations/:id/members/:memberId` | `members.remove` | | `200`. Pas le propriétaire, pas soi-même ; un ADMIN ne retire qu'un MEMBER |
-| `GET /organizations/:id/subscription` | `subscription.read` | | plan, limites, places (`seats` : `limit`, `planSeats`, `extraSeats`, `members`, `pendingInvitations`), abonnement d'archive (`archive`, `null` s'il n'y en a jamais eu), `overLimits` |
+| `GET /organizations/:id/subscription` | `subscription.read` (propriétaire et administrateurs) | | plan, dates, limites, places (`seats` : `limit`, `planSeats`, `extraSeats`, `members`, `pendingInvitations`), abonnement d'archive (`archive`, `null` s'il n'y en a jamais eu), `overLimits`. Jamais les notes internes |
+| `GET /organizations/:id/subscription/summary` | **tout membre** | | `{ summary: { status, endsAt, daysRemaining, expiringSoon } }` : l'état et la date de fin, rien d'autre (ni offre, ni limites). `expiringSoon` : actif et fin dans **7 jours ou moins** (`SUBSCRIPTION_WARNING_DAYS`). `daysRemaining` arrondi au jour supérieur, `0` une fois la date passée. C'est ce qui alimente le bandeau d'avertissement de tous les écrans |
+| `GET /organizations/:id/subscription/history` | `subscription.read` (propriétaire et administrateurs) | | `{ history: [{ id, kind: PLAN \| SEATS \| ARCHIVE, createdAt, source: AUTOMATIC \| PLATFORM, previous, next }] }`, du plus récent au plus ancien (50 au plus), avec des noms lisibles (« Business », « Lot de 5 utilisateurs ») et des tailles en octets. **Jamais le motif ni le nom de la personne** qui a fait le changement : ils restent internes |
 | `GET /organizations/:id/usage` | `subscription.read` | | le stockage utilisé, réservé, disponible, et l'archive : voir « Documents » |
 | `GET /plans` | public | | le catalogue : `plans` (les quatre offres), `seatPacks` (lots d'utilisateurs), `archiveTiers` (paliers d'archive), `billingPeriod`. Prix en francs CFA (`currency: "XOF"`), `null` : sur devis ou pas encore défini |
 
@@ -226,7 +228,10 @@ Actions du journal : `organization.status_changed`, `subscription.assigned`, `su
 | `documents.read`, `documents.upload`, `documents.download` | oui | oui | oui |
 | `members.invite`, `members.remove`, `invitations.read`, `invitations.manage`, `activity.read` | oui | oui | non |
 | `documents.manage`, `documents.archive`, `folders.manage` | oui | oui | non |
-| `organization.update`, `members.update_role`, `subscription.read` | oui | non | non |
+| `subscription.read` (offre, limites, dates, historique, usage) | oui | oui | non |
+| `organization.update`, `members.update_role` | oui | non | non |
+
+Un simple membre voit tout de même **l'état et la date de fin** de l'abonnement (`GET /subscription/summary`), pour être prévenu quand elle approche. Le changement de permission d'un rôle passe par `npm run db:seed` (qui synchronise les tables de rôles), puis un redémarrage du serveur (les permissions sont gardées en mémoire).
 
 Un membre dépose et télécharge, et ne renomme, déplace ou supprime que **ses propres** documents (`documents.upload`) ; `documents.manage` ouvre ceux des autres. Règles qui dépendent de la personne visée, dans `member.service.ts` et `invitation.service.ts` : un ADMIN n'invite et ne retire que des MEMBER ; personne ne change le rôle du propriétaire ni ne le retire ; personne ne se retire soi-même par cette route. Le SUPER_ADMIN est un rôle de **plateforme**, sans effet sur les organisations : il n'ouvre l'accès à aucune d'elles.
 
@@ -244,4 +249,4 @@ Les prix sont en **francs CFA (XOF)**, sans centimes. HYPOTHÈSE à confirmer : 
 
 **Archive** (abonnement séparé, stockage séparé) : un premier palier de **500 Mo**, ses prix et les paliers suivants ne sont **pas encore définis** (`price: null` dans `GET /plans`). Le SUPER_ADMIN peut attribuer une taille libre.
 
-(1 Go = 1024 Mo.) Aucun paiement dans DocDoc : un SUPER_ADMIN attribue l'offre, les lots et l'archive après avoir constaté le paiement (fonctions `assignDefaultPlan`, `grantSeatPack`, `cancelSeatPack`, `setArchiveSubscription` de `subscription.service.ts`, qu'appellent les routes `/admin/...`, voir la section « Administration de la plateforme »). Starter est attribué automatiquement à toute nouvelle organisation. Les fonctionnalités de chaque offre sont dans `server/config/plans.ts`. Une invitation en attente occupe une place. Après une rétrogradation au-dessus de la limite, rien n'est supprimé : les nouvelles invitations et les nouveaux envois sont bloqués et `overLimits.users` passe à `true`.
+(1 Go = 1024 Mo.) Aucun paiement dans DocDoc : un SUPER_ADMIN attribue l'offre, les lots et l'archive après avoir constaté le paiement (fonctions `assignDefaultPlan`, `grantSeatPack`, `cancelSeatPack`, `setArchiveSubscription` de `subscription.service.ts`, qu'appellent les routes `/admin/...`, voir la section « Administration de la plateforme »). Starter est attribué automatiquement à toute nouvelle organisation, **pour un mois** : à la date de fin l'abonnement devient « expiré » (les envois et les invitations sont bloqués, rien n'est supprimé) jusqu'à ce qu'un SUPER_ADMIN attribue ou renouvelle une offre. Les organisations créées avant ce changement n'ont pas de date de fin. Les fonctionnalités de chaque offre sont dans `server/config/plans.ts`. Une invitation en attente occupe une place. Après une rétrogradation au-dessus de la limite, rien n'est supprimé : les nouvelles invitations et les nouveaux envois sont bloqués et `overLimits.users` passe à `true`.

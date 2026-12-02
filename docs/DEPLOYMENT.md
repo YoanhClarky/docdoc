@@ -179,4 +179,5 @@ Sauvegardez la base (`pg_dump`) chaque jour, et testez la restauration. `AUTH_SE
 | `storage-s3.test.ts` | la vraie implémentation S3 contre un faux serveur qui vérifie les signatures (taille, type, clé, expiration) |
 | `http-framework.test.ts` | erreurs, limites, corps, journal |
 | `admin-audit.test.ts` | SUPER_ADMIN, journal d'audit immuable, nettoyage |
+| `subscription-view.test.ts` | ce que voit l'organisation de son abonnement : résumé (état, date de fin, avertissement à 7 jours) pour tous les membres, historique filtré (sans motif ni nom) pour le propriétaire et les administrateurs, forfait par défaut d'un mois qui expire |
 | `admin-subscriptions.test.ts` | administration des abonnements : accès réservé (403 et double authentification), liste, détail, offre (Enterprise sur mesure), statut, lots, archive, organisations suspendues, comptes, journal d'audit, aucun nom de document exposé |

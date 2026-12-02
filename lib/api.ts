@@ -157,6 +157,14 @@ export function formatDate(iso: string): string {
   return Number.isNaN(date.getTime()) ? "" : DATE.format(date);
 }
 
+const DAY_ONLY = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+
+/** « 8 décembre 2026 », sans l'heure. */
+export function formatDay(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : DAY_ONLY.format(date);
+}
+
 export { DOCUMENT_KINDS, KIND_LABELS, kindOf, type DocumentKind } from "./document-kinds";
 
 export function initialsOf(name: string): string {
@@ -236,6 +244,56 @@ const ROLE_LABELS: Record<string, string> = { OWNER: "Propriétaire", ADMIN: "Ad
 /** Le rôle de l'utilisateur dans l'organisation, en français. */
 export function roleLabel(role: string): string {
   return ROLE_LABELS[role] ?? role;
+}
+
+// ------------------------------------------------------------------ l'abonnement vu par l'organisation
+
+/** Ce que voit TOUT membre : l'état et la date de fin. `expiringSoon` : actif, et fin dans 7 jours ou moins. */
+export interface SubscriptionSummary {
+  status: PlanInfo["status"];
+  endsAt: string | null;
+  daysRemaining: number | null;
+  expiringSoon: boolean;
+}
+
+/** Ce que voient le propriétaire et les administrateurs (`GET /subscription`). Jamais les notes internes de la plateforme. */
+export interface SubscriptionDetails {
+  plan: { code: string; name: string };
+  status: PlanInfo["status"];
+  startsAt: string;
+  endsAt: string | null;
+  storageLimitBytes: number;
+  maxUsers: number;
+  seats: { members: number; pendingInvitations: number; limit: number; planSeats: number; extraSeats: number };
+  archive: { status: string; tierCode: string | null; storageLimitBytes: number; endsAt: string | null } | null;
+  overLimits: { users: boolean };
+}
+
+export interface SubscriptionHistoryEntry {
+  id: string;
+  kind: "PLAN" | "SEATS" | "ARCHIVE";
+  createdAt: string;
+  /** AUTOMATIC : attribuée à la création de l'organisation ; PLATFORM : décidée par DocDoc. */
+  source: "AUTOMATIC" | "PLATFORM";
+  previous: Record<string, string | number | null> | null;
+  next: Record<string, string | number | null>;
+}
+
+/** « dans 3 jours », « demain », « aujourd'hui » : la fin d'un abonnement actif, en mots. */
+export function endsInWords(daysRemaining: number): string {
+  if (daysRemaining <= 0) return "aujourd'hui";
+  if (daysRemaining === 1) return "demain";
+  return `dans ${daysRemaining} jours`;
+}
+
+/** La phrase d'avertissement à montrer, ou null si tout va bien. `audience` : les administrateurs savent quoi faire, les autres préviennent. */
+export function subscriptionWarning(summary: SubscriptionSummary, canManage: boolean): { tone: "warn" | "bad"; text: string } | null {
+  const end = summary.endsAt ? formatDay(summary.endsAt) : "";
+  if (summary.status === "EXPIRED") return { tone: "bad", text: `L'abonnement de votre organisation a expiré${end ? ` le ${end}` : ""} : les envois et les invitations sont bloqués, vos fichiers restent là. ${canManage ? "Contactez DocDoc pour le renouveler." : "Prévenez un administrateur de votre organisation."}` };
+  if (summary.status === "SUSPENDED") return { tone: "bad", text: `L'abonnement de votre organisation est suspendu : les envois et les invitations sont bloqués, vos fichiers restent là. ${canManage ? "Contactez DocDoc pour le réactiver." : "Prévenez un administrateur de votre organisation."}` };
+  if (summary.status === "CANCELLED") return { tone: "bad", text: `L'abonnement de votre organisation est annulé : les envois et les invitations sont bloqués, vos fichiers restent là. ${canManage ? "Contactez DocDoc pour le rétablir." : "Prévenez un administrateur de votre organisation."}` };
+  if (summary.expiringSoon && summary.daysRemaining !== null) return { tone: "warn", text: `L'abonnement de votre organisation se termine ${endsInWords(summary.daysRemaining)}${end ? ` (le ${end})` : ""}. ${canManage ? "Contactez DocDoc pour le renouveler." : "Prévenez un administrateur pour qu'il soit renouvelé."}` };
+  return null;
 }
 
 // ------------------------------------------------------------------ administration de la plateforme (SUPER_ADMIN)

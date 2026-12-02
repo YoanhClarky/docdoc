@@ -14,7 +14,7 @@ export type RoleKey = (typeof ROLE_KEYS)[number];
 export const PERMISSIONS = {
   "organization.read": "Voir l'organisation",
   "organization.update": "Modifier le nom, le contact et les paramètres de l'organisation",
-  "subscription.read": "Consulter l'abonnement et les limites de l'organisation",
+  "subscription.read": "Consulter l'abonnement, ses limites et son historique (le résumé : statut et date de fin, est visible de tous les membres)",
   "members.read": "Voir les membres de l'organisation",
   "members.invite": "Inviter des personnes dans l'organisation",
   "members.update_role": "Changer le rôle d'un membre",
@@ -40,9 +40,10 @@ export const ROLES: Record<RoleKey, { name: string; description: string; permiss
   },
   ADMIN: {
     name: "Administrateur",
-    description: "Gère les membres, les invitations et les documents, consulte l'historique.",
+    description: "Gère les membres, les invitations et les documents, consulte l'abonnement et l'historique.",
     permissions: [
       "organization.read",
+      "subscription.read",
       "members.read",
       "members.invite",
       "members.remove",

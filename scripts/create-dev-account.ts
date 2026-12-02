@@ -80,7 +80,7 @@ async function main(): Promise<void> {
         const slug = `${slugify(values.org) || "organisation"}-${Math.random().toString(36).slice(2, 6)}`;
         const organization = await tx.organization.create({ data: { name: values.org, slug, contactEmail: email, createdById: user.id } });
         const member = await tx.organizationMember.create({ data: { organizationId: organization.id, userId: user.id, roleId: ownerRole.id }, include: { organization: true, role: true } });
-        await assignDefaultPlan(tx, organization.id, now);
+        await assignDefaultPlan(tx, organization.id, now, { withoutEndDate: true }); // le compte fictif de développement ne doit pas expirer au bout d'un mois
         await recordActivity(tx, { action: "organization.created", organizationId: organization.id, actorUserId: user.id, resourceType: "organization", resourceId: organization.id });
         return member;
       });

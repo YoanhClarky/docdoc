@@ -5,17 +5,21 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { formatBytes, planLabel } from "@/lib/api";
+import { hasSeenOnboarding } from "@/lib/onboarding";
 
-import { CloseIcon, FolderSharedIcon, GroupIcon, HelpIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, SecurityIcon } from "./icons";
+import { CloseIcon, CreditCardIcon, FolderSharedIcon, GroupIcon, HelpIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, SecurityIcon } from "./icons";
 import { LogoMark } from "./logo";
 import { NotificationBell } from "./notification-bell";
+import { Onboarding } from "./onboarding";
 import { useSession } from "./session-provider";
+import { SubscriptionBanner } from "./subscription-banner";
 import { Avatar } from "./ui";
 
 const NAV = [
   { href: "/dashboard", label: "Tableau de bord", Icon: HomeIcon },
   { href: "/shared", label: "Partagés avec moi", Icon: FolderSharedIcon },
   { href: "/team", label: "Équipe", Icon: GroupIcon },
+  { href: "/subscription", label: "Abonnement", Icon: CreditCardIcon },
   { href: "/profile", label: "Profil", Icon: PersonIcon },
 ] as const;
 
@@ -42,6 +46,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false); // tiroir, sur téléphone
   const [collapsed, setCollapsed] = useState(false); // menu replié, sur grand écran
   const menuButton = useRef<HTMLButtonElement>(null);
+  const [tourOpen, setTourOpen] = useState(false); // la visite de bienvenue
+  const userId = user?.id ?? null;
+  const hasOrganization = session.status === "ready" && session.organization !== null;
+  const inAdmin = pathname.startsWith("/admin");
+
+  // La visite s'ouvre toute seule UNE fois par compte, une fois l'organisation connue (pas pendant la création de l'organisation, ni dans
+  // l'administration de la plateforme), après un court instant pour que l'écran soit déjà posé. Le bouton d'aide la rouvre à tout moment.
+  useEffect(() => {
+    if (!userId || !hasOrganization || inAdmin || hasSeenOnboarding(userId)) return;
+    const timer = setTimeout(() => setTourOpen(true), 700);
+    return () => clearTimeout(timer);
+  }, [userId, hasOrganization, inAdmin]);
 
   const items = user?.platformRole === "SUPER_ADMIN" ? [...NAV, ADMIN_ITEM] : NAV;
   const title = items.find((item) => isCurrent(pathname, item.href))?.label ?? "DocDoc";
@@ -93,7 +109,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <h1 className="min-w-0 flex-1 truncate px-3 text-lg text-ink lg:px-12">{title}</h1>
 
         <div className="flex shrink-0 items-center gap-1 pr-3 lg:pr-6">
-          <button type="button" aria-label="Aide" className="grid size-10 place-items-center rounded-full sm:size-12 text-ink-2 hover:bg-hover max-sm:hidden">
+          <button
+            type="button"
+            onClick={() => setTourOpen(true)}
+            disabled={!user}
+            aria-label="Aide : revoir la visite de bienvenue"
+            title="Revoir la visite de bienvenue"
+            className="grid size-10 place-items-center rounded-full sm:size-12 text-ink-2 hover:bg-hover disabled:opacity-50 max-sm:hidden"
+          >
             <HelpIcon />
           </button>
           {user ? <NotificationBell /> : null}
@@ -169,9 +192,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <main id="main" className="min-w-0 flex-1">
+          <SubscriptionBanner />
           {children}
         </main>
       </div>
+
+      {tourOpen && user ? <Onboarding onClose={() => setTourOpen(false)} /> : null}
     </>
   );
 }

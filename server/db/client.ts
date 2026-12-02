@@ -12,7 +12,8 @@ export type Tx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
 const globalForDb = globalThis as unknown as { __docdocDb?: PrismaClient };
 
 function createClient(): PrismaClient {
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: getEnv().DATABASE_URL }) });
+  // Toujours en UTC, quel que soit le fuseau du serveur PostgreSQL : sans cela le pilote décale d'un fuseau les heures qu'il écrit (voir tests/db-time.test.ts).
+  return new PrismaClient({ adapter: new PrismaPg({ connectionString: getEnv().DATABASE_URL, options: "-c TimeZone=UTC" }) });
 }
 
 /** Le client Prisma. Créé à la première utilisation, pas à l'import : importer ce fichier ne se connecte à rien. */

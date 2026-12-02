@@ -61,10 +61,13 @@ Tous les écrans parlent à l'API : `lib/api.ts` (le client, avec des messages d
 | `/dashboard` | les fichiers : recherche, filtres, tri, pagination, envoi, téléchargement, partage |
 | `/shared` | « Partagés avec moi » |
 | `/team` | l'équipe : membres, rôles, invitations, places occupées |
+| `/subscription` | l'abonnement : propriétaire et administrateurs voient l'offre, les dates, le stockage et les places utilisés, l'archive et l'historique ; un simple membre voit l'état et la date de fin. Un bandeau prévient tous les membres à 7 jours de la fin |
 | `/profile` | le nom, le mot de passe, la double authentification, les appareils connectés |
 | `/admin` | **SUPER_ADMIN seulement** (double authentification obligatoire) : chiffres de la plateforme, liste des organisations avec recherche et filtres par offre et statut |
 | `/admin/organization?id=` | une organisation : attribuer ou ajuster l'offre, suspendre, réactiver, annuler, lots d'utilisateurs, archive, historique. Jamais le nom ni le contenu des documents |
 | `/admin/users`, `/admin/audit` | les comptes de la plateforme ; le journal d'audit (immuable) |
+
+La **visite de bienvenue** (`components/onboarding.tsx`, quatre étapes animées centrées sur le stockage : envoyer, partager, suivre son espace) s'ouvre une fois par compte au premier passage, et se rouvre par le bouton d'aide `?` de la barre du haut. Le souvenir « déjà vue » est gardé dans le navigateur (`lib/onboarding.ts`). Les animations sont du CSS pur (`app/globals.css`) et sont coupées si le système demande moins de mouvement. Les noms de fichiers trop longs sont coupés par « … » en gardant l'extension (`components/file-name.tsx`).
 
 `app/(auth)/` et `app/(app)/` sont les deux cadres ; `components/` les éléments d'interface.
 

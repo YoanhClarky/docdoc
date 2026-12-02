@@ -140,7 +140,11 @@ describe("tableau de bord, liste et détail", () => {
     expect(detail.owners).toEqual([{ name: "Camille Martin", email: owner.email.toLowerCase() }]);
     expect(detail.counts).toEqual({ members: 1, pendingInvitations: 0, documents: 1, archivedDocuments: 0 });
     expect(detail.usage).toEqual({ usedBytes: 2000, reservedBytes: 0, archiveUsedBytes: 0 });
-    expect(detail.subscription).toMatchObject({ plan: { code: "STARTER" }, status: "ACTIVE", storageLimitBytes: 100 * MIB, maxUsers: 2, endsAt: null });
+    expect(detail.subscription).toMatchObject({ plan: { code: "STARTER" }, status: "ACTIVE", storageLimitBytes: 100 * MIB, maxUsers: 2 });
+    // Starter, attribué à la création, se termine un mois plus tard.
+    const startsAt = Date.parse(detail.subscription.startsAt);
+    expect(Date.parse(detail.subscription.endsAt)).toBeGreaterThanOrEqual(startsAt + 28 * 86_400_000);
+    expect(Date.parse(detail.subscription.endsAt)).toBeLessThanOrEqual(startsAt + 31 * 86_400_000);
     expect(detail.effective).toMatchObject({ maxUsers: 2, extraSeats: 0, archiveActive: false });
     expect(detail.seatPacks).toEqual([]);
     expect(detail.archive).toBeNull();

@@ -104,7 +104,7 @@ describe("GET /plans", () => {
 });
 
 describe("abonnement d'une organisation", () => {
-  it("est attribué automatiquement (Starter) et visible du seul propriétaire", async () => {
+  it("est attribué automatiquement (Starter) et détaillé pour le propriétaire et les administrateurs, pas pour un simple membre", async () => {
     const owner = await createUser();
     const orgId = await createOrg(owner);
     await grantPlan(orgId, "BUSINESS");
@@ -117,7 +117,12 @@ describe("abonnement d'une organisation", () => {
     expect(view.body.data.subscription).toMatchObject({ plan: { code: "BUSINESS", name: "Business" }, status: "ACTIVE", maxUsers: 5, storageLimitBytes: 20 * GIB, seats: { members: 3, pendingInvitations: 0, limit: 5, planSeats: 5, extraSeats: 0 }, archive: null, overLimits: { users: false } });
     expect(JSON.stringify(view.body)).not.toMatch(/adminNotes|assignedById|virement|customLimits/); // les notes administratives ne sont jamais montrées
 
-    for (const outsider of [admin, member]) expect((await outsider.client.get(`/api/v1/organizations/${orgId}/subscription`)).status).toBe(403);
+    // L'administrateur voit la même chose que le propriétaire (sans les notes internes) ; le simple membre est refusé.
+    const asAdmin = await admin.client.get(`/api/v1/organizations/${orgId}/subscription`);
+    expect(asAdmin.status).toBe(200);
+    expect(asAdmin.body.data.subscription).toMatchObject({ plan: { code: "BUSINESS" }, maxUsers: 5 });
+    expect(JSON.stringify(asAdmin.body)).not.toMatch(/adminNotes|assignedById|virement|customLimits/);
+    expect((await member.client.get(`/api/v1/organizations/${orgId}/subscription`)).status).toBe(403);
   });
 
   it("une organisation ne peut modifier ni son plan, ni ses quotas, par aucune route ni méthode", async () => {
