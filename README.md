@@ -1,36 +1,59 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# DocDoc
 
-## Getting Started
+Plateforme SaaS multi-organisations de stockage et de partage de fichiers (`docdoc.codigone.com`). Next.js (App Router), TypeScript strict, PostgreSQL et Prisma, Tailwind CSS 4.
 
-First, run the development server:
+| | État |
+| --- | --- |
+| **Frontend** | Gabarit statique des écrans (connexion, inscription, tableau de bord, fichiers partagés, profil), pas encore branché sur l'API |
+| **Backend** | Modules 1 à 7 faits et testés : socle, base de données, authentification (avec codes par e-mail et double authentification), organisations, rôles et permissions, invitations, plans. À venir : SUPER_ADMIN (API), S3, documents, partages, historique consultable, e-mails d'abonnement, OpenAPI |
+
+## Démarrer
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env          # DATABASE_URL, AUTH_SECRET (openssl rand -hex 32)
+npm run db:create && npm run db:deploy && npm run db:seed
+npm run dev                   # http://localhost:3000
+npm test                      # sur la base docdoc_test
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Détails, variables, déploiement sur un serveur Ubuntu avec PM2 et nginx : [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Documentation
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Fichier | Contenu |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | les couches, les choix d'authentification, l'isolation multi-tenant, les risques et leur réponse |
+| [docs/API.md](docs/API.md) | toutes les routes `/api/v1`, leurs corps, leurs erreurs, les rôles, les offres |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | installation, migrations, variables, PM2, nginx, premier SUPER_ADMIN, sauvegardes, tests |
 
-## Learn More
+## Le backend en trois lignes
 
-To learn more about Next.js, take a look at the following resources:
+- `app/api/v1/**/route.ts` : HTTP seulement (valider, appeler un service, répondre). `server/modules/*` : les règles métier. `server/db` : accès aux données.
+- L'isolation entre organisations passe par un seul point (`requireMembership`) et est vérifiée par des tests qui tentent d'accéder aux données d'une autre organisation.
+- Rien de secret dans Git : `.env` est ignoré, `.env.example` n'a que des modèles. Les mots de passe sont en Argon2id, les jetons et codes en empreinte, les secrets TOTP chiffrés.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Commandes
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Commande | Rôle |
+| --- | --- |
+| `npm run dev`, `build`, `start` | Next.js (`build` génère aussi le client Prisma) |
+| `npm run typecheck`, `lint`, `test` | contrôles |
+| `npm run db:create`, `db:migrate`, `db:deploy`, `db:seed`, `db:generate` | base de données (voir docs/DEPLOYMENT.md) |
+| `npm run admin:grant-super-admin -- --email ... --yes` | attribue le rôle SUPER_ADMIN, **sur le serveur** |
+| `npm run maintenance:purge` | supprime les sessions et codes périmés (tâche quotidienne) |
 
-## Deploy on Vercel
+## Le gabarit des écrans (frontend)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Statique : les données sont dans `lib/data.ts`, rien n'est vérifié ni enregistré. Le style suit la maquette (un tableau de bord Google AdSense) : barre du haut de 64 px, menu de 256 px à pastille bleue, cartes à filet fin, tableaux, pagination, texte de 14 px en Roboto. Toutes les couleurs sont dans `app/globals.css`.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| Adresse | Écran |
+| --- | --- |
+| `/login`, `/register` | authentification |
+| `/dashboard` | tableau de bord |
+| `/shared` | fichiers partagés avec moi (recherche, filtres, tri) |
+| `/profile` | profil |
+
+`app/(auth)/` et `app/(app)/` sont les deux cadres ; `components/` les éléments d'interface ; `StaticForm` remplace les vraies actions de formulaire tant que le frontend n'est pas branché sur l'API.
+
+Next.js 16 avec `cacheComponents` : avant de modifier des pages, lisez `node_modules/next/dist/docs/` (voir `AGENTS.md`). Les routes de l'API ne sont pas mises en cache.
