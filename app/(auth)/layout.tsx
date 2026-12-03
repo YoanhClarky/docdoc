@@ -12,7 +12,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <main className="flex flex-1 items-center justify-center px-4 py-10">
         <div className="w-full max-w-[440px]">
           <div className="mb-6 flex justify-center">
-            <Link href="/login" aria-label="DocDoc">
+            <Link href="/" aria-label="DocDoc, accueil">
               <Logo />
             </Link>
           </div>

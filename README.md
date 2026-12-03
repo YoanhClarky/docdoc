@@ -55,6 +55,7 @@ Tous les écrans parlent à l'API : `lib/api.ts` (le client, avec des messages d
 
 | Adresse | Écran |
 | --- | --- |
+| `/` | la **page d'accueil publique** (avant, l'adresse renvoyait directement vers la connexion) : ce que fait DocDoc, six fonctions animées, comment commencer en trois étapes, les offres, les questions fréquentes, et les boutons « Créer un compte » / « Se connecter » (« Ouvrir mon espace » pour une personne déjà connectée). Rendue à l'avance et indexable ; seuls les boutons (selon la session) et les offres (lues dans `GET /plans`, donc toujours celles de l'API) se complètent dans le navigateur. Animations en CSS pur, coupées avec « moins de mouvement » |
 | `/login` | connexion, avec la seconde étape de la double authentification ; `?next=` renvoie ensuite à la page demandée |
 | `/register` | inscription, puis code à 6 chiffres reçu par e-mail, puis ouverture de la session |
 | `/invitations/accept?token=` | la page du lien de l'e-mail d'invitation : se connecter ou créer un compte, puis accepter |
