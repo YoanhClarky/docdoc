@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { formatBytes, formatDay } from "@/lib/api";
@@ -195,6 +196,12 @@ export function Onboarding({ onClose }: Readonly<{ onClose: () => void }>) {
             {canManage
               ? "Retrouvez l'offre, les limites, la date de fin et l'historique dans « Abonnement », et invitez votre équipe depuis « Équipe »."
               : "Cette date et l'état de l'abonnement sont dans « Abonnement » : vous êtes prévenu quand elle approche."}
+          </p>
+          <p>
+            <Link href="/onboarding" onClick={() => dialog.current?.close()} className="font-medium text-brand underline underline-offset-2 hover:text-brand-hover">
+              Voir le guide « Premiers pas »
+            </Link>{" "}
+            pour aller plus loin : dossiers, partage, archives.
           </p>
         </div>
       ),

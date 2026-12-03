@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatBytes, planLabel } from "@/lib/api";
 import { hasSeenOnboarding } from "@/lib/onboarding";
 
-import { ArchiveIcon, CloseIcon, CreditCardIcon, FolderSharedIcon, GroupIcon, HelpIcon, HistoryIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, SecurityIcon, ShareIcon } from "./icons";
+import { ArchiveIcon, CloseIcon, CreditCardIcon, FolderSharedIcon, GroupIcon, HelpIcon, HistoryIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, RocketIcon, SecurityIcon, ShareIcon } from "./icons";
 import { LogoMark } from "./logo";
 import { NotificationBell } from "./notification-bell";
 import { Onboarding } from "./onboarding";
@@ -17,6 +17,7 @@ import { Avatar } from "./ui";
 
 const NAV = [
   { href: "/dashboard", label: "Tableau de bord", Icon: HomeIcon },
+  { href: "/onboarding", label: "Premiers pas", Icon: RocketIcon },
   { href: "/shared", label: "Partagés avec moi", Icon: FolderSharedIcon },
   { href: "/archive", label: "Archives", Icon: ArchiveIcon },
   { href: "/team", label: "Équipe", Icon: GroupIcon },
@@ -66,8 +67,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [userId, hasOrganization, inAdmin]);
 
+  // La page « Premiers pas » peut rouvrir la visite guidée : elle le demande par cet événement (la visite appartient à cette coque).
+  useEffect(() => {
+    const open = () => setTourOpen(true);
+    window.addEventListener("docdoc:open-tour", open);
+    return () => window.removeEventListener("docdoc:open-tour", open);
+  }, []);
+
   const canSeeHistory = session.status === "ready" && (session.organization?.role === "OWNER" || session.organization?.role === "ADMIN");
-  const base = canSeeHistory ? [...NAV.slice(0, 3), HISTORY_ITEM, EXTERNAL_ITEM, ...NAV.slice(3)] : [...NAV];
+  const base = canSeeHistory ? [...NAV.slice(0, 4), HISTORY_ITEM, EXTERNAL_ITEM, ...NAV.slice(4)] : [...NAV];
   const items = user?.platformRole === "SUPER_ADMIN" ? [...base, ADMIN_ITEM] : base;
   // Un membre ouvre un partage reçu sans avoir l'entrée « Partages externes » dans son menu : l'écran garde pourtant son titre.
   const title = items.find((item) => isCurrent(pathname, item.href))?.label ?? (pathname.startsWith("/external") ? EXTERNAL_ITEM.label : "DocDoc");
