@@ -331,6 +331,7 @@ function Workspace({
   const [notice, setNotice] = useState<string | null>(null);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [renamingFolder, setRenamingFolder] = useState<FolderItem | null>(null);
+  const [sharingFolder, setSharingFolder] = useState<FolderItem | null>(null);
   const [transfer, setTransfer] = useState<"move" | "copy" | null>(null);
   const [deletingSelection, setDeletingSelection] = useState(false);
   const [zipBusy, setZipBusy] = useState(false);
@@ -361,6 +362,21 @@ function Workspace({
   /** Le chemin du dossier ouvert, de la racine jusqu'à lui (fil d'Ariane). */
   const trail: FolderItem[] = [];
   for (let cursor = openFolderId ? folders.find((folder) => folder.id === openFolderId) : undefined; cursor && trail.length < 20; cursor = cursor.parentId ? folders.find((folder) => folder.id === cursor!.parentId) : undefined) trail.unshift(cursor);
+
+  /**
+   * Les dossiers « partagés » : partagés directement avec quelqu\x27un, ou contenus dans un dossier qui l\x27est. Ajouter un fichier dans l\x27un d\x27eux le
+   * rend visible des personnes avec qui il est partagé : l\x27écran le dit (note sous le fil d\x27Ariane, avertissement dans la boîte de déplacement).
+   */
+  const sharedFolderIds = new Set<string>();
+  for (const folder of folders) {
+    for (let cursor: FolderItem | undefined = folder, depth = 0; cursor && depth < 20; cursor = cursor.parentId ? folders.find((candidate) => candidate.id === cursor!.parentId) : undefined, depth++) {
+      if ((cursor.shareCount ?? 0) > 0) {
+        sharedFolderIds.add(folder.id);
+        break;
+      }
+    }
+  }
+  const openFolderShared = !globalMode && openFolderId !== null && sharedFolderIds.has(openFolderId);
 
   const goTo = (folderId: string | null) => {
     update({ page: 1 });
@@ -466,6 +482,9 @@ function Workspace({
       </Button>
       {canManageFolders ? (
         <>
+          <Button variant="text" onClick={() => setSharingFolder(folder)} aria-label={`Partager le dossier ${folder.name}`}>
+            Partager
+          </Button>
           <Button variant="text" onClick={() => setRenamingFolder(folder)} aria-label={`Renommer le dossier ${folder.name}`}>
             Renommer
           </Button>
@@ -668,6 +687,11 @@ function Workspace({
             </>
           )}
         </nav>
+        {openFolderShared ? (
+          <p className="border-b border-line bg-brand-soft px-4 py-2 text-sm text-brand-ink" data-testid="shared-folder-note">
+            Ce dossier est partagé : les fichiers que vous y ajoutez sont visibles des personnes avec qui il est partagé.
+          </p>
+        ) : null}
 
         {/* La barre d'actions de la sélection : elle remplace la barre de recherche tant que quelque chose est coché. */}
         {selectionCount > 0 ? (
@@ -882,10 +906,22 @@ function Workspace({
                         <input type="checkbox" aria-label={`Sélectionner le dossier ${folder.name}`} checked={selected.has(`f:${folder.id}`)} onChange={() => toggleSelected(`f:${folder.id}`)} className={CHECKBOX} />
                       </td>
                       <td className={`${TD} max-w-0`}>
-                        <button type="button" onClick={() => goTo(folder.id)} title={`Ouvrir le dossier ${folder.name}`} className="flex max-w-full min-w-0 items-center gap-3 py-1.5 text-left font-medium text-ink hover:text-brand">
-                          <FolderIcon className="shrink-0 text-ink-2" />
-                          <span className="min-w-0 truncate">{folder.name}</span>
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button type="button" onClick={() => goTo(folder.id)} title={`Ouvrir le dossier ${folder.name}`} className="flex max-w-full min-w-0 items-center gap-3 py-1.5 text-left font-medium text-ink hover:text-brand">
+                            <FolderIcon className="shrink-0 text-ink-2" />
+                            <span className="min-w-0 truncate">{folder.name}</span>
+                          </button>
+                          {(folder.shareCount ?? 0) > 0 ? (
+                            <span className="shrink-0" title={`Partagé avec ${folder.shareCount} ${folder.shareCount! > 1 ? "personnes" : "personne"}`}>
+                              <Badge tone="info">Partagé</Badge>
+                            </span>
+                          ) : null}
+                          {folder.sharedWithMe && role === "MEMBER" ? (
+                            <span className="shrink-0">
+                              <Badge tone="info">Partagé avec moi</Badge>
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="-ml-3 flex flex-wrap sm:hidden">{folderActions(folder)}</div>
                       </td>
                       <td className={`${TD} hidden md:table-cell`}>
@@ -997,7 +1033,9 @@ function Workspace({
         />
       ) : null}
 
-      {transfer ? <TransferDialog mode={transfer} folders={folders} blocked={withDescendants(folders, selectedFolders.map((folder) => folder.id))} count={selectionCount} onClose={() => setTransfer(null)} onConfirm={(target) => runTransfer(transfer, target)} /> : null}
+      {sharingFolder ? <ShareDialog organizationId={organizationId} item={sharingFolder} kind="folder" members={members} currentUserId={userId} onClose={() => { setSharingFolder(null); reload(); }} /> : null}
+
+      {transfer ? <TransferDialog mode={transfer} folders={folders} shared={sharedFolderIds} blocked={withDescendants(folders, selectedFolders.map((folder) => folder.id))} count={selectionCount} onClose={() => setTransfer(null)} onConfirm={(target) => runTransfer(transfer, target)} /> : null}
 
       {deletingSelection ? (
         <DeleteSelectionDialog

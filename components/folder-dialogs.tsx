@@ -113,7 +113,7 @@ export function withDescendants(folders: FolderItem[], rootIds: Iterable<string>
  * Choisir le dossier de destination d'un déplacement ou d'une copie : la racine, ou un dossier de l'arbre. Les dossiers choisis et leurs
  * sous-dossiers sont grisés (un dossier ne va pas dans lui-même). Le serveur refuse de toute façon ce qui serait interdit.
  */
-export function TransferDialog({ mode, folders, blocked, count, onClose, onConfirm }: Readonly<{ mode: "move" | "copy"; folders: FolderItem[]; blocked: ReadonlySet<string>; count: number; onClose: () => void; onConfirm: (targetFolderId: string | null) => Promise<void> }>) {
+export function TransferDialog({ mode, folders, shared, blocked, count, onClose, onConfirm }: Readonly<{ mode: "move" | "copy"; folders: FolderItem[]; /** Les dossiers partagés (directement ou par un dossier qui les contient). */ shared: ReadonlySet<string>; blocked: ReadonlySet<string>; count: number; onClose: () => void; onConfirm: (targetFolderId: string | null) => Promise<void> }>) {
   const [target, setTarget] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -155,7 +155,12 @@ export function TransferDialog({ mode, folders, blocked, count, onClose, onConfi
               );
             })}
           </ul>
-          {mode === "copy" ? <p className="mt-2 text-xs text-ink-2">La copie occupe de la place dans votre offre, comme un nouveau fichier.</p> : null}
+          {target !== null && shared.has(target) ? (
+            <p role="status" className="mt-2 rounded border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="shared-target-warning">
+              « {targetName} » est un dossier partagé : {mode === "move" ? "les fichiers déplacés" : "les copies"} y seront visibles des personnes avec qui il est partagé.
+            </p>
+          ) : null}
+          {mode === "copy" ? <p className="mt-2 text-xs text-ink-2">La copie occupe de la place dans votre offre, comme un nouveau fichier. Les partages ne sont pas copiés.</p> : null}
         </fieldset>
         <div className="flex justify-end gap-2">
           <Button variant="text" onClick={onClose}>

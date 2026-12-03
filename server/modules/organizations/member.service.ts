@@ -85,6 +85,7 @@ export async function removeMember(membership: Membership, memberId: string): Pr
     if (removed.count !== 1) throw memberNotFound();
     // Les documents qu'on avait partagés avec elle ne lui sont plus accessibles : on retire ces partages (les documents, eux, restent).
     await tx.documentShare.deleteMany({ where: { organizationId: membership.organizationId, recipientId: target.userId } });
+    await tx.folderShare.deleteMany({ where: { organizationId: membership.organizationId, recipientId: target.userId } });
     // La personne retirée ne garde pas cette organisation comme organisation active.
     await tx.session.updateMany({ where: { userId: target.userId, activeOrganizationId: membership.organizationId }, data: { activeOrganizationId: null } });
     await recordActivity(tx, {

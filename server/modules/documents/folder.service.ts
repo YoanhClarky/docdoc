@@ -107,9 +107,29 @@ export function isDescendant(tree: FolderTree, candidateId: string, ancestorId: 
   return false;
 }
 
-export async function listFolders(membership: Membership): Promise<FolderView[]> {
+export interface ListedFolder extends FolderView {
+  /** Avec combien de personnes ce dossier est partagé directement (jamais lesquelles : seuls les administrateurs le savent). */
+  shareCount: number;
+  /** Vrai si ce dossier, ou un dossier qui le contient, est partagé AVEC la personne qui demande (elle en voit donc le contenu). */
+  sharedWithMe: boolean;
+}
+
+/**
+ * Tous les dossiers de l'organisation, visibles de tous les membres (ce sont la structure de l'organisation) : leurs noms, jamais le contenu des
+ * fichiers qu'on ne voit pas. `shareCount` et `sharedWithMe` permettent à l'écran de montrer qu'un dossier est partagé, pour que personne n'y
+ * dépose un fichier privé sans le savoir.
+ */
+export async function listFolders(membership: Membership): Promise<ListedFolder[]> {
   await requirePermission(membership, "documents.read");
-  return getDb().folder.findMany({ where: { organizationId: membership.organizationId }, orderBy: [{ name: "asc" }, { id: "asc" }], select: selectFolder });
+  const db = getDb();
+  const organizationId = membership.organizationId;
+  const rows = await db.folder.findMany({ where: { organizationId }, orderBy: [{ name: "asc" }, { id: "asc" }], select: selectFolder });
+  const counts = await db.folderShare.groupBy({ by: ["folderId"], where: { organizationId }, _count: { _all: true } });
+  const mine = await db.folderShare.findMany({ where: { organizationId, recipientId: membership.userId }, select: { folderId: true } });
+  const tree: FolderTree = new Map(rows.map((row) => [row.id, { id: row.id, parentId: row.parentId, name: row.name }]));
+  const reachable = new Set(subtreeIds(tree, mine.map((share) => share.folderId)));
+  const countOf = new Map(counts.map((entry) => [entry.folderId, entry._count._all]));
+  return rows.map((row) => ({ ...row, shareCount: countOf.get(row.id) ?? 0, sharedWithMe: reachable.has(row.id) }));
 }
 
 export async function createFolder(membership: Membership, input: { name: string; parentId?: string | null }): Promise<FolderView> {

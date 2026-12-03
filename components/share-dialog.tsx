@@ -2,10 +2,10 @@
 
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
-import { ApiError, api, formatBytes, formatDate, initialsOf, roleLabel, type DocumentItem, type MemberItem, type ShareItem } from "@/lib/api";
+import { ApiError, api, formatBytes, formatDate, initialsOf, roleLabel, type MemberItem, type ShareItem } from "@/lib/api";
 
 import { FileName } from "./file-name";
-import { DescriptionIcon } from "./icons";
+import { DescriptionIcon, FolderIcon } from "./icons";
 import { Modal } from "./modal";
 import { Avatar, Button } from "./ui";
 
@@ -18,7 +18,7 @@ const SEARCH_FROM = 5; // la recherche n'apparaît qu'à partir de ce nombre de 
 const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
 /**
- * Partager un document avec un ou plusieurs membres de l'organisation. On coche les personnes (la liste vient de l'API : seuls les membres
+ * Partager un document, ou un DOSSIER entier (kind: "folder"), avec un ou plusieurs membres de l'organisation. On coche les personnes (la liste vient de l'API : seuls les membres
  * de l'organisation sont proposés), on peut ajouter un mot, et chaque personne reçoit une notification dans l'application. Dessous, ceux qui
  * ont déjà accès, avec un bouton pour retirer l'accès. Le serveur refuse tout destinataire qui n'est pas membre : cet écran ne fait que
  * proposer ce qui sera accepté.
@@ -26,17 +26,21 @@ const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu,
 export function ShareDialog({
   organizationId,
   item,
+  kind = "document",
   members,
   currentUserId,
   onClose,
 }: Readonly<{
   organizationId: string;
-  item: DocumentItem;
+  item: { id: string; name: string; sizeBytes?: number };
+  kind?: "document" | "folder";
   members: MemberItem[];
   currentUserId: string;
   onClose: () => void;
 }>) {
-  const base = `/organizations/${organizationId}/documents/${item.id}/shares`;
+  const isFolder = kind === "folder";
+  const noun = isFolder ? "dossier" : "fichier";
+  const base = `/organizations/${organizationId}/${isFolder ? "folders" : "documents"}/${item.id}/shares`;
   const [shares, setShares] = useState<ShareItem[] | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [filter, setFilter] = useState("");
@@ -106,13 +110,13 @@ export function ShareDialog({
       const text = message.trim();
       const { meta } = await api<{ shares: ShareItem[] }>(base, { method: "POST", body: { recipientIds: chosen.map((member) => member.userId), ...(text ? { message: text } : {}) } });
       const created = Number(meta["created"] ?? chosen.length);
-      setNotice(created > 1 ? `Fichier partagé avec ${created} personnes. Elles ont été notifiées.` : "Fichier partagé. La personne a été notifiée.");
+      setNotice(created > 1 ? `${isFolder ? "Dossier partagé" : "Fichier partagé"} avec ${created} personnes. Elles ont été notifiées.` : `${isFolder ? "Dossier partagé" : "Fichier partagé"}. La personne a été notifiée.`);
       setSelected(new Set());
       setMessage("");
       setFilter("");
       setReloadKey((key) => key + 1);
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "Impossible de partager ce fichier.");
+      setError(caught instanceof ApiError ? caught.message : `Impossible de partager ce ${noun}.`);
     } finally {
       setBusy(false);
     }
@@ -125,7 +129,7 @@ export function ShareDialog({
     setNotice(null);
     try {
       await api(`${base}/${share.id}`, { method: "DELETE" });
-      setNotice(`${share.recipient.name} n'a plus accès à ce fichier.`);
+      setNotice(`${share.recipient.name} n'a plus accès à ce ${noun}.`);
       setReloadKey((key) => key + 1);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Impossible de retirer l'accès.");
@@ -137,24 +141,28 @@ export function ShareDialog({
   const sharedCount = shares?.length ?? 0;
 
   return (
-    <Modal title="Partager le fichier" onClose={onClose}>
+    <Modal title={`Partager le ${noun}`} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         {/* Le fichier : nom sur une ligne (« … » au milieu, extension visible), taille, et avec qui il est déjà partagé. */}
         <div className="flex items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2.5">
           <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded bg-brand-soft text-brand">
-            <DescriptionIcon />
+            {isFolder ? <FolderIcon /> : <DescriptionIcon />}
           </span>
           <div className="min-w-0 flex-1">
             <p className="font-medium text-ink">
               <FileName name={item.name} />
             </p>
             <p className="text-xs text-ink-2">
-              {formatBytes(item.sizeBytes)}
-              {shares ? ` · ${sharedCount === 0 ? "privé, vous seul y avez accès" : `partagé avec ${sharedCount} ${sharedCount > 1 ? "personnes" : "personne"}`}` : ""}
+              {isFolder ? "Dossier" : formatBytes(item.sizeBytes ?? 0)}
+              {shares ? ` · ${sharedCount === 0 ? (isFolder ? "pas encore partagé" : "privé, vous seul y avez accès") : `partagé avec ${sharedCount} ${sharedCount > 1 ? "personnes" : "personne"}`}` : ""}
             </p>
           </div>
         </div>
-        <p className="text-ink-2">Les personnes choisies pourront le voir et le télécharger. Chacune reçoit une notification.</p>
+        <p className="text-ink-2">
+          {isFolder
+            ? "Les personnes choisies verront et pourront télécharger tout le contenu de ce dossier, sous-dossiers compris, y compris les fichiers qu'on y ajoutera plus tard. Chacune reçoit une notification."
+            : "Les personnes choisies pourront le voir et le télécharger. Chacune reçoit une notification."}
+        </p>
 
         <div aria-live="polite" className="space-y-2 empty:hidden">
           {error ? (
@@ -183,7 +191,7 @@ export function ShareDialog({
             </ul>
           ) : candidates.length === 0 ? (
             <p className="text-ink-2">
-              {members.length <= 1 ? "Vous êtes seul dans cette organisation : invitez d'abord quelqu'un pour pouvoir partager." : "Ce fichier est déjà partagé avec tous les membres de l'organisation."}
+              {members.length <= 1 ? "Vous êtes seul dans cette organisation : invitez d'abord quelqu'un pour pouvoir partager." : `Ce ${noun} est déjà partagé avec tous les membres de l'organisation.`}
             </p>
           ) : (
             <>

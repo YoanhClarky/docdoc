@@ -74,7 +74,7 @@ export function NotificationBell() {
     setOpen(false);
     if (!item.read) await api(`/notifications/${item.id}/read`, { method: "POST" }).catch(() => undefined);
     refresh();
-    if (item.type === "DOCUMENT_SHARED") router.push("/shared");
+    if (item.type === "DOCUMENT_SHARED" || item.type === "FOLDER_SHARED") router.push("/shared");
   }
 
   async function markAllRead() {

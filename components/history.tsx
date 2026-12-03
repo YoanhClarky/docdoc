@@ -55,6 +55,10 @@ export function describeActivity(item: ActivityItem): string {
       return `a partagé ${name} avec ${m["recipients"] ?? 1} ${Number(m["recipients"] ?? 1) > 1 ? "personnes" : "personne"}`;
     case "document.share_revoked":
       return `a retiré un accès à ${name}`;
+    case "folder.shared":
+      return `a partagé le dossier ${name} avec ${m["recipients"] ?? 1} ${Number(m["recipients"] ?? 1) > 1 ? "personnes" : "personne"}`;
+    case "folder.share_revoked":
+      return `a retiré un accès au dossier ${name}`;
     case "folder.created":
       return `a créé le dossier ${name}`;
     case "folder.renamed":
@@ -87,6 +91,7 @@ export function describeActivity(item: ActivityItem): string {
 
 const KIND_BY_PREFIX: Array<[string, string]> = [
   ["document.share", "Partage"],
+  ["folder.share", "Partage"],
   ["document.", "Fichier"],
   ["folder.", "Dossier"],
 ];

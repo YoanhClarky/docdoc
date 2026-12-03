@@ -104,6 +104,8 @@ model User {
   documentsCreated     Document[]            @relation("DocumentCreator")
   sharesReceived       DocumentShare[]       @relation("ShareRecipient")
   sharesSent           DocumentShare[]       @relation("ShareSender")
+  folderSharesReceived FolderShare[]         @relation("FolderShareRecipient")
+  folderSharesSent     FolderShare[]         @relation("FolderShareSender")
   notifications        Notification[]
   downloadTickets      DownloadTicket[]
 }
@@ -214,6 +216,7 @@ model Organization {
   documents           Document[]
   documentUploads     DocumentUpload[]
   documentShares      DocumentShare[]
+  folderShares        FolderShare[]
   notifications       Notification[]
   downloadTickets     DownloadTicket[]
   storageUsage        StorageUsage?
@@ -463,6 +466,7 @@ model Folder {
   parent       Folder?      @relation("FolderTree", fields: [parentId], references: [id], onDelete: Restrict)
   children     Folder[]     @relation("FolderTree")
   documents    Document[]
+  shares       FolderShare[]
   // Un nom unique par dossier parent, sans tenir compte de la casse : index uniques partiels dans la migration.
 
   @@index([organizationId, parentId])
@@ -566,9 +570,32 @@ model DocumentShare {
   @@index([organizationId, recipientId, createdAt(sort: Desc)])
 }
 
+/// Le partage d'un DOSSIER entier avec un membre de l'organisation : voir et télécharger tout ce que le dossier contient (sous-dossiers compris),
+/// y compris les fichiers qu'on y ajoutera plus tard, tant que le partage existe. Le partage est attaché au dossier : le déplacer ne le retire pas.
+model FolderShare {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  organizationId String   @db.Uuid
+  folderId       String   @db.Uuid
+  recipientId    String   @db.Uuid
+  sharedById     String?  @db.Uuid
+  message        String?  @db.VarChar(300)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  folder       Folder       @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  recipient    User         @relation("FolderShareRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  sharedBy     User?        @relation("FolderShareSender", fields: [sharedById], references: [id], onDelete: SetNull)
+
+  @@unique([folderId, recipientId])
+  @@index([organizationId, recipientId])
+}
+
 enum NotificationType {
   DOCUMENT_SHARED
   SHARE_REVOKED
+  FOLDER_SHARED
+  FOLDER_SHARE_REVOKED
 }
 
 /// Les notifications dans l'application (pas d'e-mail). Une ligne par personne notifiée.

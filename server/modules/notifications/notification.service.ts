@@ -12,6 +12,7 @@ import { errors } from "@/server/lib/errors";
  */
 export interface NotificationData {
   documentName?: string;
+  folderName?: string;
   actorName?: string;
   message?: string;
 }
@@ -19,7 +20,10 @@ export interface NotificationData {
 export function renderNotificationText(type: NotificationType, data: NotificationData): string {
   const actor = data.actorName ?? "Quelqu'un";
   const document = data.documentName ?? "un document";
+  const folder = data.folderName ?? "un dossier";
   if (type === "DOCUMENT_SHARED") return `${actor} a partagé « ${document} » avec vous.`;
+  if (type === "FOLDER_SHARED") return `${actor} a partagé le dossier « ${folder} » avec vous.`;
+  if (type === "FOLDER_SHARE_REVOKED") return `${actor} ne partage plus le dossier « ${folder} » avec vous.`;
   return `${actor} ne partage plus « ${document} » avec vous.`;
 }
 

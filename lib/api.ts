@@ -191,6 +191,16 @@ export interface FolderItem {
   parentId: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Avec combien de personnes ce dossier est partagé directement (jamais lesquelles). Absent dans la réponse d'une création ou d'un renommage. */
+  shareCount?: number;
+  /** Ce dossier, ou un dossier qui le contient, est partagé AVEC moi : j'en vois le contenu. */
+  sharedWithMe?: boolean;
+}
+
+/** Un dossier que d'autres ont partagé avec moi (directement). */
+export interface SharedFolderItem {
+  share: { id: string; sharedAt: string; message: string | null; sharedBy: { id: string; name: string } | null };
+  folder: { id: string; name: string; parentId: string | null };
 }
 
 /** Une ligne de l'historique des opérations de l'organisation. */
@@ -250,7 +260,7 @@ export interface SharedItem {
 
 export interface NotificationItem {
   id: string;
-  type: "DOCUMENT_SHARED" | "SHARE_REVOKED";
+  type: "DOCUMENT_SHARED" | "SHARE_REVOKED" | "FOLDER_SHARED" | "FOLDER_SHARE_REVOKED";
   text: string;
   message: string | null;
   read: boolean;

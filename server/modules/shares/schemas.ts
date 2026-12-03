@@ -13,6 +13,8 @@ const id = (label: string) => z.uuid(`Identifiant de ${label} invalide`);
 export const shareParamsSchema = z.strictObject({ id: id("organisation"), documentId: id("document") });
 export const shareItemParamsSchema = z.strictObject({ id: id("organisation"), documentId: id("document"), shareId: id("partage") });
 
+export const folderShareItemParamsSchema = z.strictObject({ id: id("organisation"), folderId: id("dossier"), shareId: id("partage") });
+
 export const shareDocumentSchema = z.strictObject({
   recipientIds: z.array(id("destinataire")).min(1, "Choisissez au moins un destinataire").max(MAX_RECIPIENTS_PER_SHARE, `${MAX_RECIPIENTS_PER_SHARE} destinataires au plus à la fois`),
   /** Un mot facultatif, montré dans la notification. */
@@ -39,3 +41,6 @@ export const notificationsQuerySchema = z.strictObject({
 });
 
 export const notificationParamsSchema = z.strictObject({ id: id("notification") });
+
+/** Partager un dossier : les mêmes champs que pour un document (destinataires et un mot facultatif). */
+export const shareFolderSchema = shareDocumentSchema;

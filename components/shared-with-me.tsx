@@ -1,11 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import { ApiError, KIND_LABELS, api, formatBytes, formatDate, kindOf, pageMeta, type PageMeta, type SharedItem } from "@/lib/api";
+import { ApiError, KIND_LABELS, api, formatBytes, formatDate, kindOf, pageMeta, type PageMeta, type SharedFolderItem, type SharedItem } from "@/lib/api";
 
 import { FileName } from "./file-name";
-import { ArrowUpwardIcon, SearchIcon } from "./icons";
+import { ArrowUpwardIcon, FolderIcon, SearchIcon } from "./icons";
 import { Pagination } from "./pagination";
 import { useSession } from "./session-provider";
 import { LINK, TABLE, TD, TH, TR } from "./table-styles";
@@ -23,7 +24,78 @@ export function SharedWithMe() {
   if (session.status === "loading") return <div className="px-4 py-6 text-ink-2 sm:px-6 lg:px-12">Chargement…</div>;
   if (session.status === "error") return <div className="px-4 py-6 sm:px-6 lg:px-12">{session.message}</div>;
   if (!session.organization) return <div className="px-4 py-6 text-ink-2 sm:px-6 lg:px-12">Vous n&apos;avez pas encore d&apos;organisation.</div>;
-  return <SharedTable organizationId={session.organization.id} />;
+  return (
+    <>
+      <SharedFolders organizationId={session.organization.id} />
+      <SharedTable organizationId={session.organization.id} />
+    </>
+  );
+}
+
+/** Les dossiers que d'autres ont partagés avec la personne : on les ouvre dans le tableau de bord, et on peut s'en retirer. Rien n'est affiché s'il n'y en a pas. */
+function SharedFolders({ organizationId }: Readonly<{ organizationId: string }>) {
+  const base = `/organizations/${organizationId}`;
+  const [folders, setFolders] = useState<SharedFolderItem[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api<{ folders: SharedFolderItem[] }>(`${base}/shared-folders-with-me`)
+      .then(({ data }) => alive && setFolders(data.folders))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [base, reloadKey]);
+
+  if (folders.length === 0 && !error) return null;
+  return (
+    <div className="px-4 pt-6 sm:px-6 lg:px-12 lg:pt-8">
+      <Card aria-labelledby="shared-folders-title">
+        <h2 id="shared-folders-title" className="px-4 py-3 text-base font-medium text-ink">
+          Dossiers partagés avec moi
+        </h2>
+        {error ? (
+          <p role="alert" className={`${ALERT} mx-4 mb-3`}>
+            {error}
+          </p>
+        ) : null}
+        <ul className="divide-y divide-line border-t border-line">
+          {folders.map(({ share, folder }) => (
+            <li key={share.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+              <FolderIcon className="shrink-0 text-ink-2" />
+              <div className="min-w-0 flex-1">
+                <Link href={`/dashboard?folder=${folder.id}`} className="block max-w-full truncate font-medium text-brand underline underline-offset-2 hover:text-brand-hover" title={`Ouvrir le dossier ${folder.name}`}>
+                  {folder.name}
+                </Link>
+                <p className="text-xs text-ink-2">
+                  Partagé par {share.sharedBy?.name ?? "—"} · {formatDate(share.sharedAt)}
+                </p>
+                {share.message ? (
+                  <p className="mt-0.5 line-clamp-2 text-sm break-words text-ink-2 italic" title={share.message}>
+                    « {share.message} »
+                  </p>
+                ) : null}
+              </div>
+              <Button
+                variant="text"
+                aria-label={`Retirer le dossier ${folder.name} de ma liste`}
+                onClick={() => {
+                  setError(null);
+                  api(`${base}/folders/${folder.id}/shares/${share.id}`, { method: "DELETE" })
+                    .then(() => setReloadKey((key) => key + 1))
+                    .catch((caught: unknown) => setError(caught instanceof ApiError ? caught.message : "Impossible de retirer ce dossier."));
+                }}
+              >
+                Retirer
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
+  );
 }
 
 function SharedTable({ organizationId }: { organizationId: string }) {

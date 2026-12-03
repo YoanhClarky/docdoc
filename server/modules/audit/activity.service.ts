@@ -49,6 +49,8 @@ export type ActivityAction =
   | "folder.renamed"
   | "folder.moved"
   | "folder.copied"
+  | "folder.shared"
+  | "folder.share_revoked"
   | "folder.deleted";
 
 /** Les événements dont on garde l'adresse IP. */

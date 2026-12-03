@@ -112,12 +112,27 @@ Des dossiers **logiques** (des lignes de la base : dans S3, tout est à plat). U
 
 | Route | Permission | Corps | Réponse |
 | --- | --- | --- | --- |
-| `GET …/folders` | `documents.read` | | `{ folders: [{ id, name, parentId, createdAt, updatedAt }] }`, à plat (le client reconstruit l'arbre avec `parentId`) |
+| `GET …/folders` | `documents.read` | | `{ folders: [{ id, name, parentId, createdAt, updatedAt, shareCount, sharedWithMe }] }`, à plat (le client reconstruit l'arbre avec `parentId`). `shareCount` : avec combien de personnes le dossier est partagé directement (jamais lesquelles) ; `sharedWithMe` : ce dossier, ou un dossier qui le contient, est partagé AVEC moi |
 | `POST …/folders` | `folders.manage`, e-mail vérifié | `name`, `parentId` (facultatif) | `201 { folder }`. `409 NAME_ALREADY_USED` |
 | `PATCH …/folders/:folderId` | `folders.manage`, e-mail vérifié | `name` et/ou `parentId` (`null` : racine) | `{ folder }`. Jamais dans lui-même ni dans un de ses sous-dossiers |
 | `DELETE …/folders/:folderId` | `folders.manage`, e-mail vérifié | | `200`. Un dossier qui contient quelque chose est refusé : `409 FOLDER_NOT_EMPTY` (`details : { folders, documents }`). Pour supprimer un dossier avec son contenu : `POST …/items/delete` |
 
 La liste des documents (`GET …/documents`) accepte `folderId` : `root` (la racine seulement), l'identifiant d'un dossier (son contenu), ou rien (tous les dossiers : c'est ce que fait l'écran pendant une recherche ou avec un filtre). Les membres simples ne gèrent pas la structure (`folders.manage`) mais **rangent** leurs fichiers dans les dossiers existants. Les noms de dossiers sont visibles de tous les membres, jamais le contenu des fichiers qu'ils ne voient pas.
+
+### Partager un dossier
+
+Partager un dossier avec des **membres de la même organisation** leur donne de **voir et de télécharger tout ce qu'il contient**, sous-dossiers compris, **y compris les fichiers qu'on y ajoutera plus tard**, tant que le partage existe. Rien d'autre : ni modifier, ni supprimer, ni déplacer, ni repartager. L'accès suit le contenu : un fichier qui sort du dossier n'est plus visible, un fichier ou un dossier déplacé dedans le devient. Le partage est attaché au dossier : le déplacer ne le retire pas ; le supprimer, ou retirer un membre de l'organisation, supprime ses partages. **Copier un dossier ne copie pas ses partages** : la copie est privée.
+
+Comme il expose aussi les fichiers envoyés par d'autres membres, il exige `folders.manage` **et** `documents.manage` (propriétaire et administrateurs), et un abonnement actif qui inclut `BASIC_SHARING`. Un fichier ajouté par un membre dans un dossier partagé devient visible des destinataires : les listes de dossiers disent qu'un dossier est partagé (`shareCount`, `sharedWithMe`, jamais avec qui) pour que l'écran puisse l'indiquer avant un dépôt ou un déplacement.
+
+| Route | Permission | Corps | Réponse |
+| --- | --- | --- | --- |
+| `GET …/folders/:folderId/shares` | `folders.manage` + `documents.manage` | | `{ shares: [{ id, recipient, sharedBy, message, createdAt }] }` |
+| `POST …/folders/:folderId/shares` | idem, e-mail vérifié | `recipientIds` (1 à 20), `message` (300 caractères, facultatif) | `201 { shares }`, `meta.created` : seuls les NOUVEAUX destinataires sont notifiés (partager deux fois ne notifie pas deux fois). `422 RECIPIENT_NOT_FOUND` pour tout destinataire qui n'est pas un membre actif de l'organisation (même réponse qu'un identifiant inconnu), `400` pour soi-même |
+| `DELETE …/folders/:folderId/shares/:shareId` | gestionnaire, **ou** la personne qui avait partagé, **ou** le destinataire lui-même | | `200`. L'accès disparaît tout de suite ; le destinataire est prévenu si ce n'est pas lui (`FOLDER_SHARE_REVOKED`) |
+| `GET …/shared-folders-with-me` | tout membre | | `{ folders: [{ share: { id, sharedAt, message, sharedBy }, folder: { id, name, parentId } }] }` : les dossiers partagés directement (leurs sous-dossiers en héritent) |
+
+Notifications : `FOLDER_SHARED` (« X a partagé le dossier « Y » avec vous. ») et `FOLDER_SHARE_REVOKED`. Historique : `folder.shared`, `folder.share_revoked` (catégorie `sharing`).
 
 ### Opérations groupées : déplacer, copier, supprimer, télécharger en ZIP
 
@@ -145,7 +160,7 @@ L'archive est fabriquée en flux (les fichiers sont lus un à un depuis S3, jama
 
 ### Qui voit quels documents
 
-Un document est **privé tant qu'il n'est pas partagé**. Un membre simple (`MEMBER`) voit les documents qu'il a lui-même envoyés et ceux qu'on a **partagés avec lui** ; le propriétaire (`OWNER`) et les administrateurs (`ADMIN`) voient tous ceux de l'organisation (permission `documents.manage`). Un document que l'on ne voit pas répond comme un document inexistant (`404 DOCUMENT_NOT_FOUND`) sur toutes les routes, liste et filtres compris. Un destinataire peut **voir et télécharger** le document partagé, rien d'autre : ni le modifier, ni le supprimer, ni l'archiver, ni le repartager.
+Un document est **privé tant qu'il n'est pas partagé**. Un membre simple (`MEMBER`) voit les documents qu'il a lui-même envoyés, ceux qu'on a **partagés avec lui** un à un, et **tout ce qui est dans un dossier partagé avec lui** (sous-dossiers compris) ; le propriétaire (`OWNER`) et les administrateurs (`ADMIN`) voient tous ceux de l'organisation (permission `documents.manage`). Un document que l'on ne voit pas répond comme un document inexistant (`404 DOCUMENT_NOT_FOUND`) sur toutes les routes, liste et filtres compris. Un destinataire peut **voir et télécharger** le document partagé, rien d'autre : ni le modifier, ni le supprimer, ni l'archiver, ni le repartager.
 
 ### Quota et réservation
 

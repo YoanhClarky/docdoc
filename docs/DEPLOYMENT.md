@@ -182,6 +182,7 @@ Sauvegardez la base (`pg_dump`) chaque jour, et testez la restauration. `AUTH_SE
 | `http-framework.test.ts` | erreurs, limites, corps, journal |
 | `admin-audit.test.ts` | SUPER_ADMIN, journal d'audit immuable, nettoyage |
 | `items.test.ts` | déplacer, copier, supprimer et télécharger en ZIP une sélection : tout ou rien, droits par élément, visibilité, isolation entre organisations, quota réservé d'un coup, annulation si S3 échoue, archive vérifiée (contenu, chemins assainis, billet à usage unique, plafonds), copie de 300 fichiers |
+| `folder-shares.test.ts` | partage d'un dossier : héritage (sous-dossiers, fichiers des autres, ajouts futurs), lecture et téléchargement seulement, retrait immédiat, notifications, droits, destinataires valides, isolation, ZIP d'un dossier partagé, copie sans partages |
 | `activity.test.ts` | l'historique des opérations : droits, catégories, personne, pagination, isolation, aucune clé S3 |
 | `db-time.test.ts` | les heures écrites par l'application et par la base sont les mêmes, quel que soit le fuseau du serveur PostgreSQL (connexions en UTC) |
 | `subscription-view.test.ts` | ce que voit l'organisation de son abonnement : résumé (état, date de fin, avertissement à 7 jours) pour tous les membres, historique filtré (sans motif ni nom) pour le propriétaire et les administrateurs, forfait par défaut d'un mois qui expire |
