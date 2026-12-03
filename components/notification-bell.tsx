@@ -12,7 +12,7 @@ const POLL_MS = 30_000;
 /**
  * La cloche des notifications dans l'application : une pastille avec le nombre de non lues, et un panneau qui liste les dernières.
  * L'écran interroge l'API toutes les 30 secondes tant que l'onglet est visible, et au moment où on ouvre le panneau. Cliquer une
- * notification la marque lue et ouvre « Partagés avec moi ».
+ * notification la marque lue et ouvre « Partagés avec moi » (ou « Partages externes », pour un partage entre organisations).
  */
 export function NotificationBell() {
   const router = useRouter();
@@ -75,6 +75,7 @@ export function NotificationBell() {
     if (!item.read) await api(`/notifications/${item.id}/read`, { method: "POST" }).catch(() => undefined);
     refresh();
     if (item.type === "DOCUMENT_SHARED" || item.type === "FOLDER_SHARED") router.push("/shared");
+    else if (item.type.startsWith("EXTERNAL_SHARE_")) router.push("/external");
   }
 
   async function markAllRead() {

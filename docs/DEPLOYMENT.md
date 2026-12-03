@@ -54,7 +54,7 @@ npm run build
 pm2 start ecosystem.config.js && pm2 save
 ```
 
-Mises à jour : `git pull && npm ci && npm run db:deploy && npm run db:seed && npm run build && pm2 restart docdoc`.
+Mises à jour : `git pull && npm ci && npm run db:deploy && npm run db:seed && npm run build && pm2 restart docdoc`. La migration `20261203060540_external_shares` crée la table des partages entre organisations et ajoute `EXTERNAL_SHARING` aux abonnements Business, Professional et Enterprise déjà existants ; `db:seed` crée la permission `external_sharing.manage`, que le redémarrage de PM2 charge en mémoire.
 
 `ecosystem.config.js` lance `next start -p 3032` avec **une seule instance** : le limiteur de débit est en mémoire (voir `docs/ARCHITECTURE.md` §7). Ports déjà pris par les autres sites du serveur : 3014 à 3031.
 
@@ -183,6 +183,7 @@ Sauvegardez la base (`pg_dump`) chaque jour, et testez la restauration. `AUTH_SE
 | `admin-audit.test.ts` | SUPER_ADMIN, journal d'audit immuable, nettoyage |
 | `items.test.ts` | déplacer, copier, supprimer et télécharger en ZIP une sélection : tout ou rien, droits par élément, visibilité, isolation entre organisations, quota réservé d'un coup, annulation si S3 échoue, archive vérifiée (contenu, chemins assainis, billet à usage unique, plafonds), copie de 300 fichiers |
 | `folder-shares.test.ts` | partage d'un dossier : héritage (sous-dossiers, fichiers des autres, ajouts futurs), lecture et téléchargement seulement, retrait immédiat, notifications, droits, destinataires valides, isolation, ZIP d'un dossier partagé, copie sans partages |
+| `external-shares.test.ts` | partage entre organisations (trois organisations) : accord des deux côtés, audience, durée de 1 à 90 jours (API et base), expiration et retrait immédiats, périmètre, lecture seule, pas d'énumération, interrupteur d'offre, droits, notifications et historique des deux côtés |
 | `activity.test.ts` | l'historique des opérations : droits, catégories, personne, pagination, isolation, aucune clé S3 |
 | `db-time.test.ts` | les heures écrites par l'application et par la base sont les mêmes, quel que soit le fuseau du serveur PostgreSQL (connexions en UTC) |
 | `subscription-view.test.ts` | ce que voit l'organisation de son abonnement : résumé (état, date de fin, avertissement à 7 jours) pour tous les membres, historique filtré (sans motif ni nom) pour le propriétaire et les administrateurs, forfait par défaut d'un mois qui expire |

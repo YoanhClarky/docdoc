@@ -260,7 +260,7 @@ export interface SharedItem {
 
 export interface NotificationItem {
   id: string;
-  type: "DOCUMENT_SHARED" | "SHARE_REVOKED" | "FOLDER_SHARED" | "FOLDER_SHARE_REVOKED";
+  type: "DOCUMENT_SHARED" | "SHARE_REVOKED" | "FOLDER_SHARED" | "FOLDER_SHARE_REVOKED" | "EXTERNAL_SHARE_REQUESTED" | "EXTERNAL_SHARE_ACCEPTED" | "EXTERNAL_SHARE_REJECTED" | "EXTERNAL_SHARE_REVOKED";
   text: string;
   message: string | null;
   read: boolean;
@@ -268,6 +268,52 @@ export interface NotificationItem {
   organizationId: string | null;
   resource: { type: string; id: string } | null;
 }
+
+// ------------------------------------------------------------------ partages entre organisations
+
+export type ExternalShareStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "REVOKED" | "EXPIRED";
+
+/** Un partage avec une AUTRE organisation, vu d'un côté (`direction`). `counterpart` est l'autre organisation. */
+export interface ExternalShareItem {
+  id: string;
+  direction: "sent" | "received";
+  status: ExternalShareStatus;
+  audience: "ADMINS" | "ALL_MEMBERS";
+  message: string | null;
+  expiresAt: string;
+  createdAt: string;
+  respondedAt: string | null;
+  lastAccessAt: string | null;
+  resource: { type: "folder" | "document"; name: string };
+  counterpart: { name: string | null; slug: string | null };
+  createdBy: string | null;
+}
+
+/** Ce que contient un partage reçu : le dossier courant (sous-dossiers et fichiers), ou le fichier partagé seul. Lecture seule. */
+export interface ExternalContent {
+  share: { id: string; ownerName: string; resource: { type: "folder" | "document"; name: string }; expiresAt: string };
+  path: Array<{ id: string; name: string }>;
+  folders: Array<{ id: string; name: string }>;
+  documents: Array<{ id: string; name: string; contentType: string; sizeBytes: number; createdAt: string }>;
+}
+
+export const EXTERNAL_STATUS_LABELS: Record<ExternalShareStatus, string> = {
+  PENDING: "En attente",
+  ACCEPTED: "Actif",
+  REJECTED: "Refusé",
+  REVOKED: "Retiré",
+  EXPIRED: "Expiré",
+};
+
+/** Les durées proposées à l'envoi : le serveur accepte de 1 à 90 jours, jamais davantage. */
+export const EXTERNAL_DURATIONS = [
+  { days: 1, label: "1 jour" },
+  { days: 7, label: "7 jours" },
+  { days: 14, label: "14 jours" },
+  { days: 30, label: "30 jours" },
+  { days: 60, label: "60 jours" },
+  { days: 90, label: "90 jours (maximum)" },
+] as const;
 
 const ROLE_LABELS: Record<string, string> = { OWNER: "Propriétaire", ADMIN: "Administrateur", MEMBER: "Membre" };
 

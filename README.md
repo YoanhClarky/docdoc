@@ -58,8 +58,10 @@ Tous les écrans parlent à l'API : `lib/api.ts` (le client, avec des messages d
 | `/login` | connexion, avec la seconde étape de la double authentification ; `?next=` renvoie ensuite à la page demandée |
 | `/register` | inscription, puis code à 6 chiffres reçu par e-mail, puis ouverture de la session |
 | `/invitations/accept?token=` | la page du lien de l'e-mail d'invitation : se connecter ou créer un compte, puis accepter |
-| `/dashboard` | les fichiers et les **dossiers** : fil d'Ariane, envoi (dans le dossier ouvert), recherche, filtres, tri, pagination, **sélection multiple** (déplacer, copier, supprimer, télécharger en **ZIP**), partage d'un fichier ou d'un **dossier entier** |
+| `/dashboard` | les fichiers et les **dossiers** : fil d'Ariane, envoi (dans le dossier ouvert), recherche, filtres, tri, pagination, **sélection multiple** (déplacer, copier, supprimer, télécharger en **ZIP**), **glisser-déposer** d'une ligne (ou de toute la sélection) sur un dossier ou sur le fil d'Ariane pour la déplacer (à la souris ; au clavier et au doigt, la boîte « Déplacer »), partage d'un fichier ou d'un **dossier entier**, et vers une **autre organisation** (« Partager », puis « Autre organisation… ») |
 | `/history` | **propriétaire et administrateurs** : l'historique des opérations (qui a envoyé, téléchargé, déplacé, copié, partagé, supprimé quoi) |
+| `/external` | **propriétaire et administrateurs** : les partages avec d'autres organisations (identifiant de l'organisation à communiquer, demandes à accepter ou refuser, partages reçus, partages envoyés à retirer) |
+| `/external/view` | tout membre dans l'audience choisie : parcourir et télécharger, en lecture seule, ce qu'une autre organisation partage avec la nôtre (aussi listé dans « Partagés avec moi ») |
 | `/shared` | « Partagés avec moi » : les dossiers (ouverts dans le tableau de bord) et les fichiers que d'autres ont partagés |
 | `/team` | l'équipe : membres, rôles, invitations, places occupées |
 | `/subscription` | l'abonnement : propriétaire et administrateurs voient l'offre, les dates, le stockage et les places utilisés, l'archive et l'historique ; un simple membre voit l'état et la date de fin. Un bandeau prévient tous les membres à 7 jours de la fin |

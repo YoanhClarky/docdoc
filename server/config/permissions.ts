@@ -28,6 +28,7 @@ export const PERMISSIONS = {
   "documents.manage": "Renommer, déplacer et supprimer les documents des autres membres",
   "documents.archive": "Archiver des documents et les restaurer",
   "folders.manage": "Créer, renommer et supprimer des dossiers",
+  "external_sharing.manage": "Envoyer, accepter, refuser et retirer des partages avec d'autres organisations",
 } as const;
 
 export type PermissionKey = keyof typeof PERMISSIONS;
@@ -56,6 +57,7 @@ export const ROLES: Record<RoleKey, { name: string; description: string; permiss
       "documents.manage",
       "documents.archive",
       "folders.manage",
+      "external_sharing.manage",
     ],
   },
   MEMBER: {

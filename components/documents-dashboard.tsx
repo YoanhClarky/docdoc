@@ -7,10 +7,11 @@ import { uploadFile } from "@/lib/upload";
 import { useFolderParam } from "@/lib/use-folder-param";
 
 import { FileName } from "./file-name";
-import { DeleteSelectionDialog, NewFolderDialog, RenameFolderDialog, TransferDialog, withDescendants } from "./folder-dialogs";
+import { DeleteSelectionDialog, NewFolderDialog, RenameFolderDialog, SharedDropDialog, TransferDialog, withDescendants } from "./folder-dialogs";
 import { ArrowUpwardIcon, ChevronRightIcon, ContentCopyIcon, CreateNewFolderIcon, DeleteIcon, DownloadIcon, DriveFileMoveIcon, FilterIcon, FolderIcon, SearchIcon, UploadIcon } from "./icons";
 import { Modal } from "./modal";
 import { Pagination } from "./pagination";
+import { ExternalShareDialog } from "./external-share-dialog";
 import { ShareDialog } from "./share-dialog";
 import { useSession } from "./session-provider";
 import { LINK, TABLE, TD, TH, TR } from "./table-styles";
@@ -20,6 +21,10 @@ const ALERT = "rounded border border-bad bg-bad-soft px-3 py-2 text-sm text-bad"
 const NOTICE = "rounded border border-ok bg-ok-soft px-3 py-2 text-sm text-ok";
 const EMPTY_SELECTION: ReadonlySet<string> = new Set();
 const CHECKBOX = "size-[18px] cursor-pointer accent-brand";
+/** Le type de données d'un glisser-déposer INTERNE (des lignes du tableau) : il ne se confond pas avec l'envoi de fichiers de l'ordinateur (`Files`). */
+const DRAG_TYPE = "application/x-docdoc-items";
+/** Mis en valeur : la cible sur laquelle on s'apprête à lâcher. */
+const DROP_HIGHLIGHT = "bg-brand-soft outline-2 -outline-offset-2 outline-brand";
 
 interface UploadRow {
   id: number;
@@ -66,7 +71,7 @@ export function DocumentsDashboard() {
       </Frame>
     );
   }
-  return <Workspace organizationId={session.organization.id} organizationName={session.organization.name} role={session.organization.role} userId={session.user.id} firstName={session.user.firstName} usage={session.usage} plan={session.plan} />;
+  return <Workspace organizationId={session.organization.id} organizationName={session.organization.name} organizationSlug={session.organization.slug} role={session.organization.role} userId={session.user.id} firstName={session.user.firstName} usage={session.usage} plan={session.plan} />;
 }
 
 function Frame({ children }: { children: React.ReactNode }) {
@@ -185,6 +190,7 @@ const activeFilterCount = (params: Params) => (params.kind ? 1 : 0) + (params.up
 function Workspace({
   organizationId,
   organizationName,
+  organizationSlug,
   role,
   userId,
   firstName,
@@ -193,6 +199,7 @@ function Workspace({
 }: {
   organizationId: string;
   organizationName: string;
+  organizationSlug: string;
   role: string;
   userId: string;
   firstName: string;
@@ -332,7 +339,12 @@ function Workspace({
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [renamingFolder, setRenamingFolder] = useState<FolderItem | null>(null);
   const [sharingFolder, setSharingFolder] = useState<FolderItem | null>(null);
+  const [sharingOutside, setSharingOutside] = useState<{ kind: "document" | "folder"; id: string; name: string } | null>(null); // vers une AUTRE organisation
   const [transfer, setTransfer] = useState<"move" | "copy" | null>(null);
+  // Glisser-déposer : ce qu'on emporte, la cible survolée (« root » ou un dossier), et un dépôt dans un dossier partagé en attente de confirmation.
+  const [drag, setDrag] = useState<{ documentIds: string[]; folderIds: string[] } | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [pendingDrop, setPendingDrop] = useState<{ documentIds: string[]; folderIds: string[]; target: string } | null>(null);
   const [deletingSelection, setDeletingSelection] = useState(false);
   const [zipBusy, setZipBusy] = useState(false);
 
@@ -407,8 +419,9 @@ function Workspace({
 
   const folderName = (id: string | null) => (id ? (folders.find((folder) => folder.id === id)?.name ?? "") : "la racine");
 
-  async function runTransfer(mode: "move" | "copy", targetFolderId: string | null) {
-    const body = { documentIds: selectedDocuments.map((item) => item.id), folderIds: selectedFolders.map((folder) => folder.id), targetFolderId };
+  /** Déplace ou copie ces éléments vers ce dossier (null : la racine). La boîte « Déplacer / Copier » (la sélection) et le glisser-déposer passent par ici. */
+  async function transferItems(mode: "move" | "copy", documentIds: string[], folderIds: string[], targetFolderId: string | null) {
+    const body = { documentIds, folderIds, targetFolderId };
     const { data } = await api<{ moved?: { documents: number; folders: number }; copied?: { documents: number; folders: number } }>(`${base}/items/${mode}`, { method: "POST", body });
     const done = data.moved ?? data.copied ?? { documents: 0, folders: 0 };
     const total = done.documents + done.folders;
@@ -422,6 +435,67 @@ function Workspace({
     reload();
     void refreshUsage();
   }
+
+  const runTransfer = (mode: "move" | "copy", targetFolderId: string | null) =>
+    transferItems(
+      mode,
+      selectedDocuments.map((item) => item.id),
+      selectedFolders.map((folder) => folder.id),
+      targetFolderId,
+    );
+
+  // ---------------------------------------------------------------- glisser-déposer
+  /** Ce qu'on emporte en glissant une ligne : toute la sélection si la ligne en fait partie, sinon cette ligne seule. Rien si un des éléments n'est pas déplaçable par la personne. */
+  function startDrag(event: React.DragEvent, key: string) {
+    const keys: ReadonlySet<string> = selected.has(key) ? selected : new Set([key]);
+    const dragged = documents.filter((item) => keys.has(`d:${item.id}`));
+    const draggedFolders = visibleFolders.filter((folder) => keys.has(`f:${folder.id}`));
+    if (!dragged.every(canModify) || (draggedFolders.length > 0 && !canManageFolders)) {
+      event.preventDefault(); // le serveur refuserait de toute façon : on n'amorce pas le geste
+      return;
+    }
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData(DRAG_TYPE, "items");
+    setDrag({ documentIds: dragged.map((item) => item.id), folderIds: draggedFolders.map((folder) => folder.id) });
+  }
+  const endDrag = () => {
+    setDrag(null);
+    setDropTarget(null);
+  };
+  /** Un dossier accepte le dépôt s'il n'est pas emporté lui-même (ni contenu dans un dossier emporté) et n'est pas déjà l'endroit où l'on se trouve ; la racine, si l'on est dans un dossier. */
+  const draggedWithDescendants = drag ? withDescendants(folders, drag.folderIds) : null;
+  const canDropOn = (folderId: string | null) => draggedWithDescendants !== null && (folderId === null ? openFolderId !== null : !draggedWithDescendants.has(folderId) && folderId !== openFolderId);
+
+  function dropOn(target: string | null) {
+    const items = drag;
+    endDrag();
+    if (!items) return;
+    setActionError(null);
+    setNotice(null);
+    if (target !== null && sharedFolderIds.has(target)) {
+      setPendingDrop({ ...items, target }); // un dossier partagé : on prévient d'abord, comme la boîte « Déplacer »
+      return;
+    }
+    void transferItems("move", items.documentIds, items.folderIds, target).catch((caught: unknown) => setActionError(caught instanceof ApiError ? caught.message : "Le déplacement a échoué."));
+  }
+
+  /** Les gestes d'une cible de dépôt : survol, sortie, dépôt. `null` : la racine. */
+  const dropProps = (folderId: string | null) => ({
+    onDragOver: (event: React.DragEvent) => {
+      if (!canDropOn(folderId)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setDropTarget(folderId ?? "root");
+    },
+    onDragLeave: (event: React.DragEvent) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget((current) => (current === (folderId ?? "root") ? null : current));
+    },
+    onDrop: (event: React.DragEvent) => {
+      if (!canDropOn(folderId)) return;
+      event.preventDefault();
+      dropOn(folderId);
+    },
+  });
 
   async function runDelete() {
     const { data } = await api<{ deleted: { documents: number; folders: number } }>(`${base}/items/delete`, { method: "POST", body: { documentIds: selectedDocuments.map((item) => item.id), folderIds: selectedFolders.map((folder) => folder.id) } });
@@ -596,7 +670,7 @@ function Workspace({
         className={`rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors ${dragging ? "border-brand bg-brand-soft text-brand-ink" : "border-line text-ink-2"}`}
         aria-live="polite"
       >
-        {dragging ? "Relâchez pour envoyer les fichiers" : "Glissez des fichiers ici pour les envoyer, ou utilisez « Importer un fichier »."}
+        {dragging ? "Relâchez pour envoyer les fichiers" : `Glissez des fichiers ici pour les envoyer, ou utilisez « Importer un fichier ».${!globalMode && (visibleFolders.length > 0 || trail.length > 0) ? " Glissez une ligne sur un dossier pour la déplacer." : ""}`}
       </div>
 
       {uploads.length > 0 ? (
@@ -673,13 +747,13 @@ function Workspace({
             </>
           ) : (
             <>
-              <button type="button" onClick={() => goTo(null)} aria-current={trail.length === 0 ? "page" : undefined} className="rounded px-2 py-1.5 font-medium text-ink hover:bg-hover aria-[current=page]:cursor-default aria-[current=page]:hover:bg-transparent">
+              <button type="button" onClick={() => goTo(null)} aria-current={trail.length === 0 ? "page" : undefined} {...dropProps(null)} className={`rounded px-2 py-1.5 font-medium text-ink hover:bg-hover aria-[current=page]:cursor-default aria-[current=page]:hover:bg-transparent ${dropTarget === "root" ? DROP_HIGHLIGHT : ""}`}>
                 Mes fichiers
               </button>
               {trail.map((folder, index) => (
                 <span key={folder.id} className="flex min-w-0 items-center gap-1">
                   <ChevronRightIcon width={18} height={18} className="shrink-0 text-ink-2" />
-                  <button type="button" onClick={() => goTo(folder.id)} aria-current={index === trail.length - 1 ? "page" : undefined} title={folder.name} className="max-w-48 truncate rounded px-2 py-1.5 font-medium text-ink hover:bg-hover aria-[current=page]:cursor-default aria-[current=page]:hover:bg-transparent">
+                  <button type="button" onClick={() => goTo(folder.id)} aria-current={index === trail.length - 1 ? "page" : undefined} title={folder.name} {...dropProps(folder.id)} className={`max-w-48 truncate rounded px-2 py-1.5 font-medium text-ink hover:bg-hover aria-[current=page]:cursor-default aria-[current=page]:hover:bg-transparent ${dropTarget === folder.id ? DROP_HIGHLIGHT : ""}`}>
                     {folder.name}
                   </button>
                 </span>
@@ -901,7 +975,14 @@ function Workspace({
               ) : null}
               {status === "ready"
                 ? visibleFolders.map((folder) => (
-                    <tr key={folder.id} className={`${TR} h-[53px] ${selected.has(`f:${folder.id}`) ? "bg-brand-soft/50" : ""}`}>
+                    <tr
+                      key={folder.id}
+                      draggable={canManageFolders}
+                      onDragStart={(event) => startDrag(event, `f:${folder.id}`)}
+                      onDragEnd={endDrag}
+                      {...dropProps(folder.id)}
+                      className={`${TR} h-[53px] ${selected.has(`f:${folder.id}`) ? "bg-brand-soft/50" : ""} ${drag?.folderIds.includes(folder.id) ? "opacity-50" : ""} ${dropTarget === folder.id ? DROP_HIGHLIGHT : ""}`}
+                    >
                       <td className={`${TD} w-10 pr-0`}>
                         <input type="checkbox" aria-label={`Sélectionner le dossier ${folder.name}`} checked={selected.has(`f:${folder.id}`)} onChange={() => toggleSelected(`f:${folder.id}`)} className={CHECKBOX} />
                       </td>
@@ -938,7 +1019,13 @@ function Workspace({
                 : null}
               {status === "ready"
                 ? documents.map((item) => (
-                    <tr key={item.id} className={`${TR} h-[53px] ${selected.has(`d:${item.id}`) ? "bg-brand-soft/50" : ""}`}>
+                    <tr
+                      key={item.id}
+                      draggable={!globalMode && canModify(item)}
+                      onDragStart={(event) => startDrag(event, `d:${item.id}`)}
+                      onDragEnd={endDrag}
+                      className={`${TR} h-[53px] ${selected.has(`d:${item.id}`) ? "bg-brand-soft/50" : ""} ${drag?.documentIds.includes(item.id) ? "opacity-50" : ""}`}
+                    >
                       <td className={`${TD} w-10 pr-0`}>
                         <input type="checkbox" aria-label={`Sélectionner ${item.name}`} checked={selected.has(`d:${item.id}`)} onChange={() => toggleSelected(`d:${item.id}`)} className={CHECKBOX} />
                       </td>
@@ -1005,7 +1092,16 @@ function Workspace({
         />
       ) : null}
 
-      {sharing ? <ShareDialog organizationId={organizationId} item={sharing} members={members} currentUserId={userId} onClose={() => setSharing(null)} /> : null}
+      {sharing ? (
+        <ShareDialog
+          organizationId={organizationId}
+          item={sharing}
+          members={members}
+          currentUserId={userId}
+          onClose={() => setSharing(null)}
+          onShareOutside={canManageFolders ? () => { setSharingOutside({ kind: "document", id: sharing.id, name: sharing.name }); setSharing(null); } : undefined}
+        />
+      ) : null}
 
       {creatingFolder ? (
         <NewFolderDialog
@@ -1033,7 +1129,32 @@ function Workspace({
         />
       ) : null}
 
-      {sharingFolder ? <ShareDialog organizationId={organizationId} item={sharingFolder} kind="folder" members={members} currentUserId={userId} onClose={() => { setSharingFolder(null); reload(); }} /> : null}
+      {sharingFolder ? (
+        <ShareDialog
+          organizationId={organizationId}
+          item={sharingFolder}
+          kind="folder"
+          members={members}
+          currentUserId={userId}
+          onClose={() => { setSharingFolder(null); reload(); }}
+          onShareOutside={canManageFolders ? () => { setSharingOutside({ kind: "folder", id: sharingFolder.id, name: sharingFolder.name }); setSharingFolder(null); } : undefined}
+        />
+      ) : null}
+
+      {sharingOutside ? <ExternalShareDialog organizationId={organizationId} item={sharingOutside} kind={sharingOutside.kind} ownSlug={organizationSlug} onClose={() => setSharingOutside(null)} /> : null}
+
+      {pendingDrop ? (
+        <SharedDropDialog
+          target={folderName(pendingDrop.target)}
+          documents={pendingDrop.documentIds.length}
+          folders={pendingDrop.folderIds.length}
+          onClose={() => setPendingDrop(null)}
+          onConfirm={async () => {
+            await transferItems("move", pendingDrop.documentIds, pendingDrop.folderIds, pendingDrop.target);
+            setPendingDrop(null);
+          }}
+        />
+      ) : null}
 
       {transfer ? <TransferDialog mode={transfer} folders={folders} shared={sharedFolderIds} blocked={withDescendants(folders, selectedFolders.map((folder) => folder.id))} count={selectionCount} onClose={() => setTransfer(null)} onConfirm={(target) => runTransfer(transfer, target)} /> : null}
 

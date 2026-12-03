@@ -52,7 +52,9 @@ describe("offres officielles", () => {
   it("toutes les fonctionnalités des offres existent dans la liste centrale", () => {
     for (const plan of Object.values(PLANS)) for (const feature of plan.features) expect(isFeature(feature)).toBe(true);
     expect(isFeature("INVENTE")).toBe(false);
-    expect(FEATURES).toHaveLength(7);
+    expect(FEATURES).toHaveLength(8);
+    expect(PLANS.STARTER.features).not.toContain("EXTERNAL_SHARING"); // le partage entre organisations commence à Business
+    for (const code of ["BUSINESS", "PROFESSIONAL", "ENTERPRISE"] as const) expect(PLANS[code].features, code).toContain("EXTERNAL_SHARING");
   });
 
   it("la base contient les quatre offres, avec la version de configuration", async () => {

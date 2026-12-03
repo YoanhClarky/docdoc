@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatBytes, planLabel } from "@/lib/api";
 import { hasSeenOnboarding } from "@/lib/onboarding";
 
-import { CloseIcon, CreditCardIcon, FolderSharedIcon, GroupIcon, HelpIcon, HistoryIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, SecurityIcon } from "./icons";
+import { CloseIcon, CreditCardIcon, FolderSharedIcon, GroupIcon, HelpIcon, HistoryIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, SecurityIcon, ShareIcon } from "./icons";
 import { LogoMark } from "./logo";
 import { NotificationBell } from "./notification-bell";
 import { Onboarding } from "./onboarding";
@@ -26,9 +26,12 @@ const NAV = [
 /** « Historique » : seulement pour le propriétaire et les administrateurs de l'organisation (permission activity.read, contrôlée par le serveur). */
 const HISTORY_ITEM = { href: "/history", label: "Historique", Icon: HistoryIcon } as const;
 
+/** « Partages externes » : les partages avec d'autres organisations, pour le propriétaire et les administrateurs (permission external_sharing.manage, contrôlée par le serveur). */
+const EXTERNAL_ITEM = { href: "/external", label: "Partages externes", Icon: ShareIcon } as const;
+
 /** L'entrée réservée au SUPER_ADMIN de la plateforme : les autres ne la voient pas (et le serveur refuserait de toute façon). */
 const ADMIN_ITEM = { href: "/admin", label: "Administration", Icon: SecurityIcon } as const;
-const isCurrent = (pathname: string, href: string) => pathname === href || (href === "/admin" && pathname.startsWith("/admin"));
+const isCurrent = (pathname: string, href: string) => pathname === href || ((href === "/admin" || href === "/external") && pathname.startsWith(href));
 
 const ITEM =
   "group mr-3 flex h-12 items-center gap-6 rounded-r-full pr-4 pl-6 text-sm font-medium text-ink hover:bg-hover aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand";
@@ -63,9 +66,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [userId, hasOrganization, inAdmin]);
 
   const canSeeHistory = session.status === "ready" && (session.organization?.role === "OWNER" || session.organization?.role === "ADMIN");
-  const base = canSeeHistory ? [...NAV.slice(0, 3), HISTORY_ITEM, ...NAV.slice(3)] : [...NAV];
+  const base = canSeeHistory ? [...NAV.slice(0, 3), HISTORY_ITEM, EXTERNAL_ITEM, ...NAV.slice(3)] : [...NAV];
   const items = user?.platformRole === "SUPER_ADMIN" ? [...base, ADMIN_ITEM] : base;
-  const title = items.find((item) => isCurrent(pathname, item.href))?.label ?? "DocDoc";
+  // Un membre ouvre un partage reçu sans avoir l'entrée « Partages externes » dans son menu : l'écran garde pourtant son titre.
+  const title = items.find((item) => isCurrent(pathname, item.href))?.label ?? (pathname.startsWith("/external") ? EXTERNAL_ITEM.label : "DocDoc");
   const percent = usage && usage.storage.limitBytes > 0 ? Math.min(100, Math.round((usage.storage.usedBytes / usage.storage.limitBytes) * 100)) : 0;
 
   // Échap ferme le tiroir et rend le focus au bouton qui l'a ouvert.

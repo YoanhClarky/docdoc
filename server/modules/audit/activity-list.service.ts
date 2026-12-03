@@ -16,7 +16,7 @@ import type { ActivityAction } from "./activity.service";
 export const ACTIVITY_CATEGORIES: Record<string, readonly ActivityAction[]> = {
   files: ["document.uploaded", "document.upload_failed", "document.downloaded", "document.zip_downloaded", "document.renamed", "document.moved", "document.copied", "document.deleted", "document.archived", "document.restored", "document.purged"],
   folders: ["folder.created", "folder.renamed", "folder.moved", "folder.copied", "folder.deleted"],
-  sharing: ["document.shared", "document.share_revoked", "folder.shared", "folder.share_revoked"],
+  sharing: ["document.shared", "document.share_revoked", "folder.shared", "folder.share_revoked", "external_share.created", "external_share.accepted", "external_share.rejected", "external_share.revoked", "external_share.downloaded"],
   team: ["member.role_changed", "member.removed", "invitation.sent", "invitation.resent", "invitation.revoked", "invitation.accepted", "organization.created", "organization.updated"],
 };
 

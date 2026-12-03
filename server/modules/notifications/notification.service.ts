@@ -13,6 +13,9 @@ import { errors } from "@/server/lib/errors";
 export interface NotificationData {
   documentName?: string;
   folderName?: string;
+  /** Partage entre organisations : l'AUTRE organisation (celle qui écrit, ou celle qui répond) et ce qui est partagé. */
+  organizationName?: string;
+  resourceName?: string;
   actorName?: string;
   message?: string;
 }
@@ -22,6 +25,12 @@ export function renderNotificationText(type: NotificationType, data: Notificatio
   const document = data.documentName ?? "un document";
   const folder = data.folderName ?? "un dossier";
   if (type === "DOCUMENT_SHARED") return `${actor} a partagé « ${document} » avec vous.`;
+  const organization = data.organizationName ?? "Une organisation";
+  const resource = data.resourceName ?? "un élément";
+  if (type === "EXTERNAL_SHARE_REQUESTED") return `L'organisation « ${organization} » vous propose de partager « ${resource} ». Les administrateurs peuvent accepter ou refuser.`;
+  if (type === "EXTERNAL_SHARE_ACCEPTED") return `« ${organization} » a accepté le partage de « ${resource} ».`;
+  if (type === "EXTERNAL_SHARE_REJECTED") return `« ${organization} » a refusé le partage de « ${resource} ».`;
+  if (type === "EXTERNAL_SHARE_REVOKED") return `« ${organization} » a mis fin au partage de « ${resource} ».`;
   if (type === "FOLDER_SHARED") return `${actor} a partagé le dossier « ${folder} » avec vous.`;
   if (type === "FOLDER_SHARE_REVOKED") return `${actor} ne partage plus le dossier « ${folder} » avec vous.`;
   return `${actor} ne partage plus « ${document} » avec vous.`;

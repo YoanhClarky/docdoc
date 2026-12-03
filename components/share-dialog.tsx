@@ -30,6 +30,7 @@ export function ShareDialog({
   members,
   currentUserId,
   onClose,
+  onShareOutside,
 }: Readonly<{
   organizationId: string;
   item: { id: string; name: string; sizeBytes?: number };
@@ -37,6 +38,8 @@ export function ShareDialog({
   members: MemberItem[];
   currentUserId: string;
   onClose: () => void;
+  /** Présent seulement pour ceux qui peuvent partager avec une autre organisation : ouvre le dialogue dédié. */
+  onShareOutside?: () => void;
 }>) {
   const isFolder = kind === "folder";
   const noun = isFolder ? "dossier" : "fichier";
@@ -287,6 +290,15 @@ export function ShareDialog({
                 </li>
               ))}
             </ul>
+          </div>
+        ) : null}
+
+        {onShareOutside ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2.5">
+            <p className="min-w-0 flex-1 text-sm text-ink-2">Partager avec une autre organisation ? Elle doit accepter, en lecture seule, pour une durée limitée.</p>
+            <Button variant="secondary" onClick={onShareOutside}>
+              Autre organisation…
+            </Button>
           </div>
         ) : null}
 

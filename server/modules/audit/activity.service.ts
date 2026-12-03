@@ -51,6 +51,11 @@ export type ActivityAction =
   | "folder.copied"
   | "folder.shared"
   | "folder.share_revoked"
+  | "external_share.created"
+  | "external_share.accepted"
+  | "external_share.rejected"
+  | "external_share.revoked"
+  | "external_share.downloaded"
   | "folder.deleted";
 
 /** Les événements dont on garde l'adresse IP. */

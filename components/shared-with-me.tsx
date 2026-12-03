@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import { ApiError, KIND_LABELS, api, formatBytes, formatDate, kindOf, pageMeta, type PageMeta, type SharedFolderItem, type SharedItem } from "@/lib/api";
+import { ApiError, KIND_LABELS, api, formatBytes, formatDate, formatDay, kindOf, pageMeta, type ExternalShareItem, type PageMeta, type SharedFolderItem, type SharedItem } from "@/lib/api";
 
 import { FileName } from "./file-name";
-import { ArrowUpwardIcon, FolderIcon, SearchIcon } from "./icons";
+import { ArrowUpwardIcon, DescriptionIcon, FolderIcon, SearchIcon } from "./icons";
 import { Pagination } from "./pagination";
 import { useSession } from "./session-provider";
 import { LINK, TABLE, TD, TH, TR } from "./table-styles";
-import { Badge, Button, Card } from "./ui";
+import { Badge, Button, ButtonLink, Card } from "./ui";
 
 type Sort = "date" | "name" | "size";
 const ALERT = "rounded border border-bad bg-bad-soft px-3 py-2 text-sm text-bad";
@@ -26,9 +26,62 @@ export function SharedWithMe() {
   if (!session.organization) return <div className="px-4 py-6 text-ink-2 sm:px-6 lg:px-12">Vous n&apos;avez pas encore d&apos;organisation.</div>;
   return (
     <>
+      <ExternalReceived organizationId={session.organization.id} />
       <SharedFolders organizationId={session.organization.id} />
       <SharedTable organizationId={session.organization.id} />
     </>
+  );
+}
+
+/**
+ * Ce que d'AUTRES organisations partagent avec la nôtre, une fois accepté (et encore valable). Les membres n'y voient que ce que les administrateurs
+ * ont ouvert à tous ; les administrateurs voient tout ce qui est accepté, et gèrent les demandes dans « Partages externes ». Rien n'est affiché s'il n'y en a pas.
+ */
+function ExternalReceived({ organizationId }: Readonly<{ organizationId: string }>) {
+  const [shares, setShares] = useState<ExternalShareItem[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    api<{ shares: ExternalShareItem[] }>(`/organizations/${organizationId}/external-shares?direction=received`)
+      .then(({ data }) => alive && setShares(data.shares.filter((share) => share.status === "ACCEPTED")))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [organizationId]);
+
+  if (shares.length === 0) return null;
+  return (
+    <div className="px-4 pt-6 sm:px-6 lg:px-12 lg:pt-8">
+      <Card aria-labelledby="external-received-title">
+        <h2 id="external-received-title" className="px-4 py-3 text-base font-medium text-ink">
+          Partagés par d&apos;autres organisations
+        </h2>
+        <ul className="divide-y divide-line border-t border-line">
+          {shares.map((share) => (
+            <li key={share.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
+              {share.resource.type === "folder" ? <FolderIcon className="shrink-0 text-ink-2" /> : <DescriptionIcon className="shrink-0 text-ink-2" />}
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium text-ink" title={share.resource.name}>
+                  {share.resource.name}
+                </p>
+                <p className="text-xs text-ink-2">
+                  De {share.counterpart.name ?? "—"} · lecture seule · jusqu&apos;au {formatDay(share.expiresAt)}
+                </p>
+                {share.message ? (
+                  <p className="mt-0.5 line-clamp-2 text-sm break-words text-ink-2 italic" title={share.message}>
+                    « {share.message} »
+                  </p>
+                ) : null}
+              </div>
+              <ButtonLink href={`/external/view?share=${share.id}`} variant="secondary" aria-label={`Ouvrir ${share.resource.name}`}>
+                Ouvrir
+              </ButtonLink>
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
   );
 }
 

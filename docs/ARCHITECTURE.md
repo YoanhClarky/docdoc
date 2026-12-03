@@ -124,6 +124,22 @@ Identifiants : UUID v7 (colonne `uuid`), sauf `Document` : UUID v4 aléatoire, c
 
 **Historique.** Chaque élément déplacé, copié, supprimé, chaque archive remise et chaque dossier créé est une ligne d'`ActivityLog` (une instruction groupée pour les copies). `GET /activity` ne sert que les lignes de l'organisation, à ceux qui ont `activity.read`.
 
+## 6 sexies. Partage entre organisations
+
+C'est la seule porte par laquelle des données d'une organisation sont lues par des membres d'une autre ; elle est donc **étroite et unique** (`server/modules/external-shares/external-share.service.ts`, table `ExternalShare`).
+
+**Pas de contournement de l'isolation.** Les routes restent sous `/organizations/:id` avec `requireMembership` : `:id` est toujours l'organisation de la personne. Les données de l'expéditrice sont lues uniquement par ce service, avec **ses** identifiants d'organisation (jamais un identifiant reçu du client) et uniquement après `openShare`, qui revérifie à **chaque** requête : le partage appartient à l'organisation de la personne, il est accepté, non expiré, les deux organisations sont actives, la personne est dans l'audience. Tout échec répond par le même `404` : un tiers ne peut pas distinguer un partage inexistant d'un partage retiré ou d'un partage destiné à quelqu'un d'autre.
+
+**Double consentement.** Une ligne naît `PENDING` ; seuls les administrateurs de la destinataire la font passer à `ACCEPTED` (mise à jour atomique `WHERE status = 'PENDING' AND expiresAt > now()` : une réponse, une seule). Si l'identifiant destinataire n'existe pas, la ligne est créée quand même (`recipientOrganizationId` nul) pour que la réponse ne dise pas quelles organisations existent ; une contrainte de base interdit qu'elle devienne `ACCEPTED`.
+
+**Contraintes en base** (migration `20261203060540_external_shares`), pour tenir même si le code se trompait : une et une seule ressource (dossier OU fichier) ; `expiresAt > createdAt` et au plus 90 jours (plus une heure de tolérance d'horloge) ; une organisation ne se partage pas à elle-même ; `ACCEPTED` suppose une destinataire connue ; index unique partiel (un seul partage ouvert par expéditrice, destinataire et ressource). La suppression d'un dossier ou d'un fichier supprime ses partages (`ON DELETE CASCADE`).
+
+**Périmètre.** Un dossier partagé donne son sous-arbre (calculé à chaque lecture : un fichier déplacé dehors disparaît, un fichier ajouté apparaît) ; un dossier ou un fichier hors du périmètre répond 404. Rien n'est copié et aucune clé S3 ne sort : le téléchargement est une adresse signée de quelques secondes, fabriquée à partir de la clé recalculée côté serveur. Lecture seule par construction : il n'existe aucune route d'écriture sur ce chemin, et un partage n'en crée pas d'autre (pas de repartage). Pas d'archive ZIP d'un partage externe (hors périmètre).
+
+**Traçabilité.** Création, réponse, retrait et chaque téléchargement écrivent une ligne d'historique **dans les deux organisations**, dans la même transaction. Les administrateurs de l'autre organisation sont notifiés dans l'application. Le nom de l'organisation destinataire n'entre dans l'historique de l'expéditrice qu'après acceptation.
+
+**Interrupteur par offre.** `EXTERNAL_SHARING` (Business et au-dessus) conditionne l'**envoi** ; la réception n'exige rien. Le SUPER_ADMIN peut l'ajouter ou le retirer d'un abonnement comme toute fonctionnalité.
+
 ## 6 quater. Administration de la plateforme
 
 `server/modules/admin/admin.service.ts` et les routes `app/api/v1/admin/**` : le SUPER_ADMIN gère les abonnements (offre, lots d'utilisateurs, archive), suspend ou réactive les organisations, consulte les comptes et le journal d'audit. Quatre garanties, chacune vérifiée par un test :
@@ -156,6 +172,8 @@ Côté écran, le menu « Administration » n'apparaît que pour le SUPER_ADMIN 
 | Accès ou effacement S3 sur une clé qui n'est pas celle de l'organisation | clé jamais reçue du client, recalculée et comparée avant chaque appel S3 ; effacement refusé si elles diffèrent |
 | Adresse de téléchargement conservée ou partagée | 60 secondes, redemandée à chaque téléchargement, après vérification du droit ; téléchargement forcé (`attachment`) |
 | Réservations orphelines (envoi jamais terminé) | réservation de 2 h, plafond de 50 envois en cours, nettoyage par la maintenance |
+| Fuite de données entre organisations par un partage externe | §6 sexies : accord des deux côtés, revérification à chaque requête, périmètre recalculé, 404 uniforme, lecture seule, fin automatique (90 jours au plus, aussi en base), retrait immédiat, historique dans les deux organisations |
+| Énumération des organisations par l'envoi d'un partage | même réponse pour un identifiant connu ou inconnu ; le nom du destinataire n'apparaît qu'après acceptation ; plafond de demandes en attente |
 
 ## 8. Hors périmètre de cette phase
 

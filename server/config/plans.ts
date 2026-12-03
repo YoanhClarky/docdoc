@@ -45,6 +45,8 @@ export const FEATURES = [
   "ADVANCED_ACCESS_CONTROL",
   "STATISTICS",
   "TEAM_MANAGEMENT",
+  /** Partager un fichier ou un dossier avec une AUTRE organisation (lecture seule, acceptée par ses administrateurs). Offre qui envoie : Business et au-dessus. */
+  "EXTERNAL_SHARING",
 ] as const;
 export type Feature = (typeof FEATURES)[number];
 
@@ -80,14 +82,14 @@ export const PLANS: Record<PlanCode, PlanDefinition> = {
     price: 15_000,
     storageLimitBytes: 20 * GIB,
     maxUsers: 5,
-    features: ["BASIC_SHARING", "TEMPORARY_LINKS", "PROTECTED_SHARING", "ACTIVITY_HISTORY"],
+    features: ["BASIC_SHARING", "TEMPORARY_LINKS", "PROTECTED_SHARING", "ACTIVITY_HISTORY", "EXTERNAL_SHARING"],
   },
   PROFESSIONAL: {
     name: "Professional",
     price: 50_000,
     storageLimitBytes: 100 * GIB,
     maxUsers: 15,
-    features: ["BASIC_SHARING", "TEMPORARY_LINKS", "PROTECTED_SHARING", "ACTIVITY_HISTORY", "ADVANCED_ACCESS_CONTROL", "STATISTICS"],
+    features: ["BASIC_SHARING", "TEMPORARY_LINKS", "PROTECTED_SHARING", "ACTIVITY_HISTORY", "ADVANCED_ACCESS_CONTROL", "STATISTICS", "EXTERNAL_SHARING"],
   },
   ENTERPRISE: {
     name: "Enterprise",

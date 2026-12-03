@@ -232,3 +232,52 @@ export function DeleteSelectionDialog({ documents, folders, bytes, onClose, onDe
     </Modal>
   );
 }
+
+// ------------------------------------------------------------------ déposer dans un dossier partagé
+
+/**
+ * Ce qu'on glisse dans un dossier PARTAGÉ devient visible des personnes avec qui il est partagé : on le dit et on demande confirmation avant de déplacer
+ * (la boîte « Déplacer » donne le même avertissement ; ici il n'y a pas de boîte, le geste est direct).
+ */
+export function SharedDropDialog({ target, documents, folders, onClose, onConfirm }: Readonly<{ target: string; documents: number; folders: number; onClose: () => void; onConfirm: () => Promise<void> }>) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const parts = [folders > 0 ? `${folders} ${folders > 1 ? "dossiers" : "dossier"}` : "", documents > 0 ? `${documents} ${documents > 1 ? "fichiers" : "fichier"}` : ""].filter(Boolean);
+  return (
+    <Modal title="Déplacer dans un dossier partagé ?" onClose={onClose}>
+      <div className="space-y-4">
+        {error ? (
+          <p role="alert" className={ALERT}>
+            {error}
+          </p>
+        ) : null}
+        <p>
+          <span className="font-medium">{parts.join(" et ")}</span> {documents + folders > 1 ? "seront déplacés" : "sera déplacé"} dans « {target} ».
+        </p>
+        <p data-testid="shared-drop-warning" className="rounded border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
+          « {target} » est un dossier partagé : ce que vous y déplacez devient visible des personnes avec qui il est partagé.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button variant="text" onClick={onClose}>
+            Annuler
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                await onConfirm();
+              } catch (caught) {
+                setError(message(caught, "Le déplacement a échoué."));
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? "Déplacement…" : "Déplacer"}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

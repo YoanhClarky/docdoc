@@ -59,6 +59,16 @@ export function describeActivity(item: ActivityItem): string {
       return `a partagé le dossier ${name} avec ${m["recipients"] ?? 1} ${Number(m["recipients"] ?? 1) > 1 ? "personnes" : "personne"}`;
     case "folder.share_revoked":
       return `a retiré un accès au dossier ${name}`;
+    case "external_share.created":
+      return `a proposé ${name} à l'organisation ${quote(m["other"])}`;
+    case "external_share.accepted":
+      return `a accepté le partage de ${name} (organisation ${quote(m["other"])})`;
+    case "external_share.rejected":
+      return `a refusé le partage de ${name} (organisation ${quote(m["other"])})`;
+    case "external_share.revoked":
+      return `a mis fin au partage de ${name} (organisation ${quote(m["other"])})`;
+    case "external_share.downloaded":
+      return `a téléchargé ${name} (partage avec l'organisation ${quote(m["other"])})`;
     case "folder.created":
       return `a créé le dossier ${name}`;
     case "folder.renamed":
@@ -90,6 +100,7 @@ export function describeActivity(item: ActivityItem): string {
 }
 
 const KIND_BY_PREFIX: Array<[string, string]> = [
+  ["external_share.", "Partage externe"],
   ["document.share", "Partage"],
   ["folder.share", "Partage"],
   ["document.", "Fichier"],

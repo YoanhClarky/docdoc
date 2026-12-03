@@ -93,21 +93,23 @@ model User {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
-  sessions             Session[]
-  oneTimeCodes         OneTimeCode[]
-  twoFactorChallenges  TwoFactorChallenge[]
-  twoFactorBackupCodes TwoFactorBackupCode[]
-  memberships          OrganizationMember[]
-  createdOrganizations Organization[]        @relation("OrganizationCreator")
-  activities           ActivityLog[]
-  adminAuditLogs       AdminAuditLog[]
-  documentsCreated     Document[]            @relation("DocumentCreator")
-  sharesReceived       DocumentShare[]       @relation("ShareRecipient")
-  sharesSent           DocumentShare[]       @relation("ShareSender")
-  folderSharesReceived FolderShare[]         @relation("FolderShareRecipient")
-  folderSharesSent     FolderShare[]         @relation("FolderShareSender")
-  notifications        Notification[]
-  downloadTickets      DownloadTicket[]
+  sessions               Session[]
+  oneTimeCodes           OneTimeCode[]
+  twoFactorChallenges    TwoFactorChallenge[]
+  twoFactorBackupCodes   TwoFactorBackupCode[]
+  memberships            OrganizationMember[]
+  createdOrganizations   Organization[]        @relation("OrganizationCreator")
+  activities             ActivityLog[]
+  adminAuditLogs         AdminAuditLog[]
+  documentsCreated       Document[]            @relation("DocumentCreator")
+  sharesReceived         DocumentShare[]       @relation("ShareRecipient")
+  sharesSent             DocumentShare[]       @relation("ShareSender")
+  folderSharesReceived   FolderShare[]         @relation("FolderShareRecipient")
+  folderSharesSent       FolderShare[]         @relation("FolderShareSender")
+  externalSharesCreated  ExternalShare[]       @relation("ExternalShareCreator")
+  externalSharesAnswered ExternalShare[]       @relation("ExternalShareResponder")
+  notifications          Notification[]
+  downloadTickets        DownloadTicket[]
 }
 
 model Session {
@@ -205,23 +207,25 @@ model Organization {
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @db.Timestamptz(3)
 
-  createdBy           User?                    @relation("OrganizationCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  members             OrganizationMember[]
-  invitations         OrganizationInvitation[]
-  subscription        Subscription?
-  subscriptionHistory SubscriptionHistory[]
-  seatPacks           SeatPackGrant[]
-  archiveSubscription ArchiveSubscription?
-  folders             Folder[]
-  documents           Document[]
-  documentUploads     DocumentUpload[]
-  documentShares      DocumentShare[]
-  folderShares        FolderShare[]
-  notifications       Notification[]
-  downloadTickets     DownloadTicket[]
-  storageUsage        StorageUsage?
-  activities          ActivityLog[]
-  sessions            Session[]
+  createdBy              User?                    @relation("OrganizationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  members                OrganizationMember[]
+  invitations            OrganizationInvitation[]
+  subscription           Subscription?
+  subscriptionHistory    SubscriptionHistory[]
+  seatPacks              SeatPackGrant[]
+  archiveSubscription    ArchiveSubscription?
+  folders                Folder[]
+  documents              Document[]
+  documentUploads        DocumentUpload[]
+  documentShares         DocumentShare[]
+  folderShares           FolderShare[]
+  externalSharesSent     ExternalShare[]          @relation("ExternalShareOwner")
+  externalSharesReceived ExternalShare[]          @relation("ExternalShareRecipient")
+  notifications          Notification[]
+  downloadTickets        DownloadTicket[]
+  storageUsage           StorageUsage?
+  activities             ActivityLog[]
+  sessions               Session[]
 }
 
 /// Rôles d'organisation. Les trois rôles système (OWNER, ADMIN, MEMBER) sont créés par prisma/seed.ts.
@@ -462,11 +466,12 @@ model Folder {
   createdAt      DateTime @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @db.Timestamptz(3)
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  parent       Folder?      @relation("FolderTree", fields: [parentId], references: [id], onDelete: Restrict)
-  children     Folder[]     @relation("FolderTree")
-  documents    Document[]
-  shares       FolderShare[]
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  parent         Folder?         @relation("FolderTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children       Folder[]        @relation("FolderTree")
+  documents      Document[]
+  shares         FolderShare[]
+  externalShares ExternalShare[]
   // Un nom unique par dossier parent, sans tenir compte de la casse : index uniques partiels dans la migration.
 
   @@index([organizationId, parentId])
@@ -506,11 +511,12 @@ model Document {
   purgeAfter  DateTime? @db.Timestamptz(3)
   purgedAt    DateTime? @db.Timestamptz(3)
 
-  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  folder       Folder?         @relation(fields: [folderId], references: [id], onDelete: Restrict)
-  createdBy    User?           @relation("DocumentCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  upload       DocumentUpload?
-  shares       DocumentShare[]
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  folder         Folder?         @relation(fields: [folderId], references: [id], onDelete: Restrict)
+  createdBy      User?           @relation("DocumentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  upload         DocumentUpload?
+  shares         DocumentShare[]
+  externalShares ExternalShare[]
 
   @@index([organizationId, status, createdAt(sort: Desc), id(sort: Desc)])
   @@index([organizationId, folderId])
@@ -591,11 +597,73 @@ model FolderShare {
   @@index([organizationId, recipientId])
 }
 
+/// Le partage d'un fichier ou d'un dossier avec une AUTRE organisation. Rien ne s'ouvre avant que les administrateurs de l'organisation destinataire aient
+/// ACCEPTÉ ; l'accès est en lecture seule, a toujours une date de fin (90 jours au plus), se retire à tout moment des deux côtés, et les octets restent chez
+/// l'organisation qui partage (son stockage, son quota). Voir server/modules/external-shares/.
+enum ExternalShareStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  REVOKED
+}
+
+/// Qui, dans l'organisation destinataire, voit ce qui a été accepté : seulement ses administrateurs (défaut, le plus restrictif) ou tous ses membres.
+/// C'est l'administrateur qui accepte qui choisit.
+enum ExternalShareAudience {
+  ADMINS
+  ALL_MEMBERS
+}
+
+model ExternalShare {
+  id String @id @default(uuid(7)) @db.Uuid
+
+  /// L'organisation qui partage (ses octets, son quota).
+  ownerOrganizationId     String  @db.Uuid
+  /// L'organisation destinataire. NULL tant que l'identifiant saisi ne correspond à aucune organisation : la réponse est la même, qu'elle existe ou non
+  /// (on ne permet pas de deviner quelles organisations existent) ; un tel partage ne peut jamais être accepté.
+  recipientOrganizationId String? @db.Uuid
+  /// L'identifiant (slug) saisi, en minuscules : ce que voit l'expéditeur tant que rien n'est accepté.
+  recipientSlug           String  @db.VarChar(80)
+
+  /// Exactement l'un des deux (contrainte CHECK dans la migration) : un dossier (avec tout son contenu) ou un fichier.
+  folderId   String? @db.Uuid
+  documentId String? @db.Uuid
+
+  status    ExternalShareStatus   @default(PENDING)
+  audience  ExternalShareAudience @default(ADMINS)
+  message   String?               @db.VarChar(300)
+  /// Obligatoire. Au plus 90 jours après la création (contrainte CHECK). Passée, plus rien ne s'ouvre, sans attendre un traitement.
+  expiresAt DateTime              @db.Timestamptz(3)
+
+  createdById   String?   @db.Uuid
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  respondedById String?   @db.Uuid
+  respondedAt   DateTime? @db.Timestamptz(3)
+  revokedById   String?   @db.Uuid
+  revokedAt     DateTime? @db.Timestamptz(3)
+  lastAccessAt  DateTime? @db.Timestamptz(3)
+
+  ownerOrganization     Organization  @relation("ExternalShareOwner", fields: [ownerOrganizationId], references: [id], onDelete: Cascade)
+  recipientOrganization Organization? @relation("ExternalShareRecipient", fields: [recipientOrganizationId], references: [id], onDelete: Cascade)
+  folder                Folder?       @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  document              Document?     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  createdBy             User?         @relation("ExternalShareCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  respondedBy           User?         @relation("ExternalShareResponder", fields: [respondedById], references: [id], onDelete: SetNull)
+
+  // Un seul partage en cours (en attente ou accepté) par ressource et par destinataire : index unique partiel dans la migration.
+  @@index([ownerOrganizationId, createdAt(sort: Desc)])
+  @@index([recipientOrganizationId, status])
+}
+
 enum NotificationType {
   DOCUMENT_SHARED
   SHARE_REVOKED
   FOLDER_SHARED
   FOLDER_SHARE_REVOKED
+  EXTERNAL_SHARE_REQUESTED
+  EXTERNAL_SHARE_ACCEPTED
+  EXTERNAL_SHARE_REJECTED
+  EXTERNAL_SHARE_REVOKED
 }
 
 /// Les notifications dans l'application (pas d'e-mail). Une ligne par personne notifiée.
