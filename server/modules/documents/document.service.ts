@@ -53,6 +53,11 @@ export interface DocumentView {
   createdAt: Date;
   updatedAt: Date;
   createdBy: { id: string; name: string } | null;
+  /**
+   * Avec combien de personnes ce document est partagé un à un (jamais lesquelles). Seulement dans la LISTE, et seulement pour ceux qui gèrent le document
+   * (son auteur, ou `documents.manage`) : pour les autres le champ est absent. 0 : privé (restent l'auteur et ceux qui gèrent tous les documents).
+   */
+  shareCount?: number;
 }
 
 export const selectDocument = {
@@ -315,7 +320,14 @@ export async function listDocuments(membership: Membership, query: ListQuery): P
 
   const total = await db.document.count({ where });
   const rows = await db.document.findMany({ where, orderBy, skip: (query.page - 1) * query.pageSize, take: query.pageSize, select: selectDocument });
-  return { documents: rows.map(toView), page: query.page, pageSize: query.pageSize, total, totalPages: Math.max(1, Math.ceil(total / query.pageSize)) };
+
+  // Combien de personnes voient chaque document par un partage direct : seulement pour ceux que la personne gère (les siens, ou tous si elle gère les documents).
+  const manager = await can(membership, "documents.manage");
+  const countable = rows.filter((row) => manager || row.createdById === membership.userId).map((row) => row.id);
+  const counts = countable.length > 0 ? await db.documentShare.groupBy({ by: ["documentId"], where: { organizationId: membership.organizationId, documentId: { in: countable } }, _count: { _all: true } }) : [];
+  const shareCounts = new Map(counts.map((entry) => [entry.documentId, entry._count._all]));
+  const countableIds = new Set(countable);
+  return { documents: rows.map((row) => ({ ...toView(row), ...(countableIds.has(row.id) ? { shareCount: shareCounts.get(row.id) ?? 0 } : {}) })), page: query.page, pageSize: query.pageSize, total, totalPages: Math.max(1, Math.ceil(total / query.pageSize)) };
 }
 
 /** Un document disponible de CETTE organisation, ou 404. Un envoi en cours n'est visible que de son auteur et de ceux qui gèrent les documents. */

@@ -111,6 +111,8 @@ export interface DocumentItem {
   createdAt: string;
   updatedAt: string;
   createdBy: { id: string; name: string } | null;
+  /** Avec combien de personnes il est partagé un à un (jamais lesquelles). Seulement dans la liste, et seulement pour son auteur et ceux qui gèrent les documents. */
+  shareCount?: number;
 }
 
 /** Le forfait de l'organisation, tel que l'affiche l'écran. */

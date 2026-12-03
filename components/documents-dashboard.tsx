@@ -13,6 +13,7 @@ import { Modal } from "./modal";
 import { Pagination } from "./pagination";
 import { ExternalShareDialog } from "./external-share-dialog";
 import { ShareDialog } from "./share-dialog";
+import { UploadDialog } from "./upload-dialog";
 import { useSession } from "./session-provider";
 import { LINK, TABLE, TD, TH, TR } from "./table-styles";
 import { Badge, Button, Card, TextField } from "./ui";
@@ -33,6 +34,8 @@ interface UploadRow {
   progress: number;
   state: "waiting" | "uploading" | "done" | "error";
   error?: string;
+  /** Un avertissement sur un envoi réussi (par exemple : le partage demandé a échoué, le fichier reste privé). */
+  note?: string;
   cancel?: () => void;
 }
 
@@ -288,13 +291,14 @@ function Workspace({
   // ---------------------------------------------------------------- envoi (Créer)
   const [uploads, setUploads] = useState<UploadRow[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<File[] | null>(null); // des fichiers choisis, en attente de « qui pourra les voir ? »
   const fileInput = useRef<HTMLInputElement>(null);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const counter = useRef(0);
 
   const patchUpload = useCallback((id: number, patch: Partial<UploadRow>) => setUploads((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row))), []);
 
-  function startUploads(files: File[]) {
+  function startUploads(files: File[], share?: { recipientIds: string[]; message?: string }) {
     for (const file of files) {
       const id = ++counter.current;
       setUploads((rows) => [...rows, { id, name: file.name, size: file.size, progress: 0, state: "waiting" }]);
@@ -311,9 +315,18 @@ function Workspace({
           },
         });
         try {
-          await handle.promise;
-          patchUpload(id, { state: "done", progress: 1, cancel: undefined });
-          setTimeout(() => setUploads((rows) => rows.filter((row) => row.id !== id)), 5000);
+          const uploaded = await handle.promise;
+          // Un partage demandé à l'envoi se fait une fois le fichier disponible. S'il échoue, le fichier reste PRIVÉ (jamais l'inverse) et on le dit.
+          let note: string | undefined;
+          if (share && share.recipientIds.length > 0) {
+            try {
+              await api(`${base}/documents/${uploaded.id}/shares`, { method: "POST", body: { recipientIds: share.recipientIds, ...(share.message ? { message: share.message } : {}) } });
+            } catch (caught) {
+              note = `Envoyé, mais le partage a échoué (${caught instanceof ApiError ? caught.message : "erreur inattendue"}). Le fichier reste privé : partagez-le depuis sa ligne.`;
+            }
+          }
+          patchUpload(id, { state: "done", progress: 1, cancel: undefined, ...(note ? { note } : {}) });
+          if (!note) setTimeout(() => setUploads((rows) => rows.filter((row) => row.id !== id)), 5000);
           reload();
           void refreshUsage();
         } catch (caught) {
@@ -323,6 +336,16 @@ function Workspace({
         }
       });
     }
+  }
+
+  /**
+   * Les fichiers choisis ou déposés. S'il y a d'autres membres à qui les montrer, on demande d'abord qui pourra les voir (privé par défaut) ; sinon, ou le temps
+   * que la liste des membres arrive, on envoie tout de suite : le fichier est privé, ce qui est le choix le plus sûr.
+   */
+  function requestUploads(files: File[]) {
+    if (files.length === 0) return;
+    if (members.some((member) => member.userId !== userId)) setPendingFiles(files);
+    else startUploads(files);
   }
 
   // ---------------------------------------------------------------- télécharger, partager, renommer, supprimer
@@ -610,7 +633,7 @@ function Workspace({
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
         setDragging(false);
-        startUploads(Array.from(event.dataTransfer.files));
+        requestUploads(Array.from(event.dataTransfer.files));
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -631,7 +654,7 @@ function Workspace({
             tabIndex={-1}
             aria-label="Choisir des fichiers à importer"
             onChange={(event) => {
-              startUploads(Array.from(event.target.files ?? []));
+              requestUploads(Array.from(event.target.files ?? []));
               event.target.value = ""; // permet de choisir deux fois le même fichier
             }}
           />
@@ -680,6 +703,11 @@ function Workspace({
               <li key={row.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-ink">{row.name}</p>
+                  {row.note ? (
+                    <p role="alert" className="mt-1 text-sm text-warn">
+                      {row.note}
+                    </p>
+                  ) : null}
                   {row.state === "error" ? (
                     <p role="alert" className="mt-1 text-sm text-bad">
                       {row.error}
@@ -697,7 +725,7 @@ function Workspace({
                   <Button variant="text" onClick={() => row.cancel?.()} disabled={!row.cancel} aria-label={`Annuler l'envoi de ${row.name}`}>
                     Annuler
                   </Button>
-                ) : row.state === "error" ? (
+                ) : row.state === "error" || row.note ? (
                   <Button variant="text" onClick={() => setUploads((rows) => rows.filter((candidate) => candidate.id !== row.id))} aria-label={`Fermer le message pour ${row.name}`}>
                     Fermer
                   </Button>
@@ -1039,6 +1067,22 @@ function Workspace({
                               <Badge tone="info">Partagé avec moi</Badge>
                             </span>
                           ) : null}
+                          {/* Qui le voit : seulement pour ceux qui gèrent ce fichier (le serveur ne donne le nombre qu'à eux). */}
+                          {item.shareCount !== undefined ? (
+                            item.shareCount > 0 ? (
+                              <span className="shrink-0" title={`Partagé avec ${item.shareCount} ${item.shareCount > 1 ? "personnes" : "personne"}`}>
+                                <Badge tone="info">Partagé · {item.shareCount}</Badge>
+                              </span>
+                            ) : item.folderId && sharedFolderIds.has(item.folderId) ? (
+                              <span className="shrink-0" title="Ce fichier est dans un dossier partagé : les personnes avec qui il l'est le voient">
+                                <Badge tone="info">Dossier partagé</Badge>
+                              </span>
+                            ) : (
+                              <span className="shrink-0" title="Seuls l'auteur et les administrateurs de l'organisation le voient">
+                                <Badge>Privé</Badge>
+                              </span>
+                            )
+                          ) : null}
                         </div>
                         {/* Sur téléphone, la taille, la date et les actions passent sous le nom : le tableau ne défile pas de côté. */}
                         <div className="mt-0.5 text-xs text-ink-2 sm:hidden">
@@ -1142,6 +1186,22 @@ function Workspace({
       ) : null}
 
       {sharingOutside ? <ExternalShareDialog organizationId={organizationId} item={sharingOutside} kind={sharingOutside.kind} ownSlug={organizationSlug} onClose={() => setSharingOutside(null)} /> : null}
+
+      {pendingFiles ? (
+        <UploadDialog
+          files={pendingFiles}
+          destination={folderScope && folderScope !== "root" ? folderName(folderScope) : null}
+          destinationShared={!!folderScope && folderScope !== "root" && sharedFolderIds.has(folderScope)}
+          members={members}
+          currentUserId={userId}
+          onClose={() => setPendingFiles(null)}
+          onConfirm={(share) => {
+            const files = pendingFiles;
+            setPendingFiles(null);
+            startUploads(files, share);
+          }}
+        />
+      ) : null}
 
       {pendingDrop ? (
         <SharedDropDialog

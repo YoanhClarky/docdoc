@@ -52,6 +52,33 @@ describe("un document est privé tant qu'il n'est pas partagé", () => {
     expect((await owner.client.get(`${docs(orgId)}/${his.id}`)).status).toBe(200); // le propriétaire gère tout
     expect((await alex.client.get(`${docs(orgId)}?uploadedBy=${owner.id}`)).body.data.documents).toEqual([]); // un filtre ne contourne rien
   });
+
+  it("un fichier envoyé puis partagé tout de suite n'est vu que de ceux qu'on a choisis (partage fait après l'envoi)", async () => {
+    const { owner, alex, bea, orgId } = await team();
+    const gamma = await addMember(owner, orgId, "MEMBER", { name: "Gaël Petit" });
+    const file = await uploadDocument(alex, orgId, { name: "choisis.pdf" });
+    // Ce que fait l'écran d'envoi : le fichier naît privé, puis est partagé avec les personnes cochées.
+    expect((await bea.client.get(`${docs(orgId)}/${file.id}`)).status).toBe(404);
+    expect((await alex.client.post(sharesOf(orgId, file.id), { recipientIds: ids(bea), message: "Pour toi" })).status).toBe(201);
+    expect((await bea.client.get(`${docs(orgId)}/${file.id}`)).status).toBe(200);
+    expect((await gamma.client.get(`${docs(orgId)}/${file.id}`)).status).toBe(404); // un autre membre ne voit toujours rien
+    expect((await gamma.client.get(docs(orgId))).body.data.documents).toEqual([]);
+  });
+
+  it("la liste donne le nombre de personnes avec qui un document est partagé, seulement à son auteur et à ceux qui gèrent les documents (jamais lesquelles)", async () => {
+    const { owner, alex, bea, orgId } = await team();
+    await uploadDocument(alex, orgId, { name: "prive.pdf" });
+    const shared = await uploadDocument(alex, orgId, { name: "partage.pdf" });
+    expect((await alex.client.post(sharesOf(orgId, shared.id), { recipientIds: ids(bea, owner) })).status).toBe(201);
+
+    const counts = async (user: TestUser) => Object.fromEntries((await user.client.get(docs(orgId))).body.data.documents.map((d: { name: string; shareCount?: number }) => [d.name, d.shareCount]));
+    expect(await counts(alex)).toEqual({ "prive.pdf": 0, "partage.pdf": 2 }); // l'auteur : combien
+    expect(await counts(owner)).toEqual({ "prive.pdf": 0, "partage.pdf": 2 }); // celui qui gère tout aussi
+    expect(await counts(bea)).toEqual({ "partage.pdf": undefined }); // un destinataire voit le document, pas combien
+    const asBea = JSON.stringify((await bea.client.get(docs(orgId))).body);
+    expect(asBea).not.toContain("shareCount");
+    expect(JSON.stringify((await owner.client.get(docs(orgId))).body)).not.toContain(bea.id); // jamais lesquelles
+  });
 });
 
 describe("partager avec un ou plusieurs membres", () => {
