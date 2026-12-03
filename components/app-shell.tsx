@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatBytes, planLabel } from "@/lib/api";
 import { hasSeenOnboarding } from "@/lib/onboarding";
 
-import { CloseIcon, CreditCardIcon, FolderSharedIcon, GroupIcon, HelpIcon, HistoryIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, SecurityIcon, ShareIcon } from "./icons";
+import { ArchiveIcon, CloseIcon, CreditCardIcon, FolderSharedIcon, GroupIcon, HelpIcon, HistoryIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, SecurityIcon, ShareIcon } from "./icons";
 import { LogoMark } from "./logo";
 import { NotificationBell } from "./notification-bell";
 import { Onboarding } from "./onboarding";
@@ -18,6 +18,7 @@ import { Avatar } from "./ui";
 const NAV = [
   { href: "/dashboard", label: "Tableau de bord", Icon: HomeIcon },
   { href: "/shared", label: "Partagés avec moi", Icon: FolderSharedIcon },
+  { href: "/archive", label: "Archives", Icon: ArchiveIcon },
   { href: "/team", label: "Équipe", Icon: GroupIcon },
   { href: "/subscription", label: "Abonnement", Icon: CreditCardIcon },
   { href: "/profile", label: "Profil", Icon: PersonIcon },

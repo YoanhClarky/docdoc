@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import {
@@ -223,6 +224,11 @@ function ManagerDetails({ details, history, summary, usedBytes, archiveUsedBytes
                 <p className="text-ink">{formatBytes(details.archive.storageLimitBytes)} d&apos;archive</p>
               )}
               <p className="text-sm text-ink-2">{details.archive.endsAt ? `Jusqu'au ${formatDay(details.archive.endsAt)}.` : "Sans date de fin."} L&apos;archive est un espace séparé du stockage de l&apos;offre.</p>
+              <p className="text-sm">
+                <Link href="/archive" className="text-brand underline underline-offset-2">
+                  Voir les fichiers archivés
+                </Link>
+              </p>
             </div>
           ) : (
             <p className="mt-3 text-ink-2">Votre organisation n&apos;a pas d&apos;abonnement d&apos;archive. L&apos;archive est un espace séparé du stockage de l&apos;offre, pour les fichiers que vous voulez garder sans occuper votre espace.</p>

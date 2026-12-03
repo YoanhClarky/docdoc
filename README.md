@@ -62,6 +62,7 @@ Tous les écrans parlent à l'API : `lib/api.ts` (le client, avec des messages d
 | `/history` | **propriétaire et administrateurs** : l'historique des opérations (qui a envoyé, téléchargé, déplacé, copié, partagé, supprimé quoi) |
 | `/external` | **propriétaire et administrateurs** : les partages avec d'autres organisations (identifiant de l'organisation à communiquer, demandes à accepter ou refuser, partages reçus, partages envoyés à retirer) |
 | `/external/view` | tout membre dans l'audience choisie : parcourir et télécharger, en lecture seule, ce qu'une autre organisation partage avec la nôtre (aussi listé dans « Partagés avec moi ») |
+| `/archive` | « Archives » : les fichiers archivés (téléchargement, restauration par le propriétaire et les administrateurs, suppression), et l'espace d'archive ; on archive depuis le tableau de bord (bouton « Archiver » sur une ligne ou sur la sélection) |
 | `/shared` | « Partagés avec moi » : les dossiers (ouverts dans le tableau de bord) et les fichiers que d'autres ont partagés |
 | `/team` | l'équipe : membres, rôles, invitations, places occupées |
 | `/subscription` | l'abonnement : propriétaire et administrateurs voient l'offre, les dates, le stockage et les places utilisés, l'archive et l'historique ; un simple membre voit l'état et la date de fin. Un bandeau prévient tous les membres à 7 jours de la fin |

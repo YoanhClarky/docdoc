@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, DOCUMENT_KINDS, KIND_LABELS, api, formatBytes, formatDate, kindOf, pageMeta, planLabel, roleLabel, type DocumentItem, type DocumentKind, type FolderItem, type MemberItem, type PageMeta, type PlanInfo, type Usage } from "@/lib/api";
@@ -8,7 +9,7 @@ import { useFolderParam } from "@/lib/use-folder-param";
 
 import { FileName } from "./file-name";
 import { DeleteSelectionDialog, NewFolderDialog, RenameFolderDialog, SharedDropDialog, TransferDialog, withDescendants } from "./folder-dialogs";
-import { ArrowUpwardIcon, ChevronRightIcon, ContentCopyIcon, CreateNewFolderIcon, DeleteIcon, DownloadIcon, DriveFileMoveIcon, FilterIcon, FolderIcon, SearchIcon, UploadIcon } from "./icons";
+import { ArchiveIcon, ArrowUpwardIcon, ChevronRightIcon, ContentCopyIcon, CreateNewFolderIcon, DeleteIcon, DownloadIcon, DriveFileMoveIcon, FilterIcon, FolderIcon, SearchIcon, UploadIcon } from "./icons";
 import { Modal } from "./modal";
 import { Pagination } from "./pagination";
 import { ExternalShareDialog } from "./external-share-dialog";
@@ -213,6 +214,7 @@ function Workspace({
   const base = `/organizations/${organizationId}`;
   const [openFolderId, openFolder] = useFolderParam();
   const canManageFolders = role === "OWNER" || role === "ADMIN"; // folders.manage : créer, renommer, supprimer, déplacer des dossiers
+  const canArchive = role === "OWNER" || role === "ADMIN"; // documents.archive : archiver et restaurer des fichiers
 
   // ---------------------------------------------------------------- la liste : recherche, filtres, tri, pages
   const [folders, setFolders] = useState<FolderItem[]>([]);
@@ -370,6 +372,7 @@ function Workspace({
   const [pendingDrop, setPendingDrop] = useState<{ documentIds: string[]; folderIds: string[]; target: string } | null>(null);
   const [deletingSelection, setDeletingSelection] = useState(false);
   const [zipBusy, setZipBusy] = useState(false);
+  const [archiveBusy, setArchiveBusy] = useState(false);
 
   /** La sélection n'appartient qu'à la vue où elle a été faite : changer de dossier, de page ou de recherche la remet à zéro. */
   const scopeKey = `${openFolderId ?? "root"}|${globalMode}|${params.page}`;
@@ -457,6 +460,28 @@ function Workspace({
     setSelected(EMPTY_SELECTION);
     reload();
     void refreshUsage();
+  }
+
+  /**
+   * Met ces fichiers dans l'archive (tout ou rien) : ils libèrent leur place dans l'offre et occupent l'espace d'archive, acheté à part. Le serveur refuse sans
+   * abonnement d'archive actif ou si l'archive est pleine, et dit pourquoi : on affiche son message tel quel.
+   */
+  async function archiveItems(documentIds: string[]) {
+    if (archiveBusy || documentIds.length === 0) return;
+    setArchiveBusy(true);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const { data } = await api<{ archived: { documents: number; bytes: number } }>(`${base}/items/archive`, { method: "POST", body: { documentIds } });
+      setNotice(`Archivé : ${data.archived.documents} ${data.archived.documents > 1 ? "fichiers" : "fichier"} (${formatBytes(data.archived.bytes)} libérés dans votre offre). Retrouvez-${data.archived.documents > 1 ? "les" : "le"} dans « Archives ».`);
+      setSelected(EMPTY_SELECTION);
+      reload();
+      void refreshUsage();
+    } catch (caught) {
+      setActionError(caught instanceof ApiError ? caught.message : "L'archivage a échoué.");
+    } finally {
+      setArchiveBusy(false);
+    }
   }
 
   const runTransfer = (mode: "move" | "copy", targetFolderId: string | null) =>
@@ -555,6 +580,11 @@ function Workspace({
       <Button variant="text" onClick={() => void download(item)} disabled={busyId === item.id} aria-label={`Télécharger ${item.name}`}>
         Télécharger
       </Button>
+      {canArchive ? (
+        <Button variant="text" onClick={() => void archiveItems([item.id])} disabled={archiveBusy} aria-label={`Archiver ${item.name}`}>
+          Archiver
+        </Button>
+      ) : null}
       {canModify(item) ? (
         <>
           <Button variant="text" onClick={() => setSharing(item)} aria-label={`Partager ${item.name}`}>
@@ -600,6 +630,7 @@ function Workspace({
     </>
   );
 
+  const archivePercent = usage?.archive && usage.archive.limitBytes > 0 ? Math.min(100, Math.round((usage.archive.usedBytes / usage.archive.limitBytes) * 100)) : 0;
   const percent = usage && usage.storage.limitBytes > 0 ? Math.min(100, Math.round((usage.storage.usedBytes / usage.storage.limitBytes) * 100)) : 0;
   const filterCount = activeFilterCount(params);
   const customRangeReversed = params.range === "custom" && params.from !== "" && params.to !== "" && params.from > params.to;
@@ -686,6 +717,22 @@ function Workspace({
             {usage.documents.available} {usage.documents.available > 1 ? "fichiers" : "fichier"} · {formatBytes(usage.storage.availableBytes)} disponibles
             {usage.storage.reservedBytes > 0 ? ` · ${formatBytes(usage.storage.reservedBytes)} réservés par des envois en cours` : ""}
           </p>
+          <div className="mt-4 border-t border-line pt-4" data-testid="archive-space">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h3 className="text-sm font-medium text-ink">Archive</h3>
+              <span className="text-sm text-ink-2">
+                {usage.archive ? `${formatBytes(usage.archive.usedBytes)} utilisés sur ${formatBytes(usage.archive.limitBytes)}${usage.archive.status === "ACTIVE" ? "" : " (non actif)"}` : "pas d'abonnement d'archive"}
+              </span>
+              <Link href="/archive" className="text-sm text-brand underline underline-offset-2">
+                Voir les archives
+              </Link>
+            </div>
+            {usage.archive ? (
+              <div role="progressbar" aria-label="Espace d'archive utilisé" aria-valuemin={0} aria-valuemax={100} aria-valuenow={archivePercent} className="mt-2 h-1.5 overflow-hidden rounded-full bg-hover">
+                <div className={`h-full rounded-full ${archivePercent >= 90 ? "bg-bad" : "bg-brand"}`} style={{ width: `${archivePercent}%` }} />
+              </div>
+            ) : null}
+          </div>
         </Card>
       ) : null}
 
@@ -810,6 +857,17 @@ function Workspace({
             <Button variant="text" icon={<ContentCopyIcon width={18} height={18} />} disabled={!canCopySelection} title={canCopySelection ? undefined : "Copier un dossier est réservé au propriétaire et aux administrateurs"} onClick={() => setTransfer("copy")}>
               Copier
             </Button>
+            {canArchive ? (
+              <Button
+                variant="text"
+                icon={<ArchiveIcon width={18} height={18} />}
+                disabled={archiveBusy || selectedDocuments.length === 0 || selectedFolders.length > 0}
+                title={selectedFolders.length > 0 ? "Seuls des fichiers peuvent être archivés : décochez les dossiers" : undefined}
+                onClick={() => void archiveItems(selectedDocuments.map((item) => item.id))}
+              >
+                {archiveBusy ? "Archivage…" : "Archiver"}
+              </Button>
+            ) : null}
             <Button variant="text" icon={<DeleteIcon width={18} height={18} />} disabled={!canDeleteSelection} title={canDeleteSelection ? undefined : "Vous ne pouvez supprimer que vos propres fichiers (les dossiers : propriétaire et administrateurs)"} onClick={() => setDeletingSelection(true)}>
               Supprimer
             </Button>

@@ -113,6 +113,11 @@ const EMPTY_SELECTION = "Choisissez au moins un fichier ou un dossier";
 /** Ce qui est coché : des fichiers et des dossiers (un dossier désigne tout son contenu). */
 export const selectionSchema = z.strictObject(selectionShape).refine(notEmpty, EMPTY_SELECTION);
 
+/** Archiver ou restaurer des fichiers : des fichiers seulement (un dossier ne s'archive pas). */
+export const documentSelectionSchema = z
+  .strictObject({ documentIds: selectionShape.documentIds })
+  .refine((value) => value.documentIds.length > 0, "Choisissez au moins un fichier");
+
 /** Déplacer ou copier une sélection vers un dossier (null : la racine). */
 export const transferItemsSchema = z.strictObject({ ...selectionShape, targetFolderId: id("dossier").nullable() }).refine(notEmpty, EMPTY_SELECTION);
 
