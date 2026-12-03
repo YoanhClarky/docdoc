@@ -32,14 +32,48 @@ export async function requireFolder(db: Db | Tx, organizationId: string, folderI
   return folder;
 }
 
+export type FolderTree = Map<string, { id: string; parentId: string | null; name: string }>;
+
 /** Tous les dossiers de l'organisation, en mémoire (2 000 au plus) : le calcul de profondeur et de descendance y est trivial. */
-async function loadTree(db: Db | Tx, organizationId: string): Promise<Map<string, { id: string; parentId: string | null }>> {
-  const rows = await db.folder.findMany({ where: { organizationId }, select: { id: true, parentId: true } });
+export async function loadTree(db: Db | Tx, organizationId: string): Promise<FolderTree> {
+  const rows = await db.folder.findMany({ where: { organizationId }, select: { id: true, parentId: true, name: true } });
   return new Map(rows.map((row) => [row.id, row]));
 }
 
+/** Les noms des dossiers de la racine jusqu'à celui-ci, lui compris (vide pour la racine). */
+export function pathNames(tree: FolderTree, folderId: string | null): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  let cursor = folderId;
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const folder = tree.get(cursor);
+    if (!folder) break;
+    names.unshift(folder.name);
+    cursor = folder.parentId;
+  }
+  return names;
+}
+
+/** Ces dossiers et tous leurs sous-dossiers (identifiants), du parent aux enfants. */
+export function subtreeIds(tree: FolderTree, rootIds: string[]): string[] {
+  const children = new Map<string, string[]>();
+  for (const folder of tree.values()) if (folder.parentId) children.set(folder.parentId, [...(children.get(folder.parentId) ?? []), folder.id]);
+  const result: string[] = [];
+  const seen = new Set<string>();
+  const queue = [...rootIds];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (seen.has(id) || !tree.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+    queue.push(...(children.get(id) ?? []));
+  }
+  return result;
+}
+
 /** Le nombre de dossiers entre ce dossier et la racine, lui compris (un dossier à la racine : 1). */
-function depthOf(tree: Map<string, { id: string; parentId: string | null }>, folderId: string | null): number {
+export function depthOf(tree: FolderTree, folderId: string | null): number {
   let depth = 0;
   let cursor = folderId;
   const seen = new Set<string>();
@@ -53,7 +87,7 @@ function depthOf(tree: Map<string, { id: string; parentId: string | null }>, fol
 }
 
 /** La hauteur du sous-arbre d'un dossier : 1 s'il n'a pas d'enfant. */
-function heightOf(tree: Map<string, { id: string; parentId: string | null }>, folderId: string): number {
+export function heightOf(tree: FolderTree, folderId: string): number {
   const children = new Map<string, string[]>();
   for (const folder of tree.values()) {
     if (folder.parentId) children.set(folder.parentId, [...(children.get(folder.parentId) ?? []), folder.id]);
@@ -62,7 +96,7 @@ function heightOf(tree: Map<string, { id: string; parentId: string | null }>, fo
   return walk(folderId);
 }
 
-function isDescendant(tree: Map<string, { id: string; parentId: string | null }>, candidateId: string, ancestorId: string): boolean {
+export function isDescendant(tree: FolderTree, candidateId: string, ancestorId: string): boolean {
   let cursor: string | null = candidateId;
   const seen = new Set<string>();
   while (cursor && !seen.has(cursor)) {

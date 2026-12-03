@@ -110,7 +110,7 @@ export function toView(row: DocumentRow): DocumentView {
  * La clé S3 d'un document, recalculée depuis l'organisation et le document, et comparée à celle de la base. Si elles diffèrent,
  * quelque chose est très anormal (base modifiée à la main, bogue) : on ne touche à aucun objet S3 sur la foi d'une clé suspecte.
  */
-function keyOf(row: { id: string; organizationId: string; storageKey: string }): string {
+export function keyOf(row: { id: string; organizationId: string; storageKey: string }): string {
   const key = documentKey(row.organizationId, row.id);
   if (!isKeyOfDocument(row.storageKey, row.organizationId, row.id)) {
     logger.error({ documentId: row.id }, "la clé S3 enregistrée ne correspond pas à l'organisation et au document : accès refusé");
@@ -400,26 +400,28 @@ export async function deleteDocument(membership: Membership, documentId: string,
   const db = getDb();
   const row = await findVisibleDocument(membership, documentId, db);
   await assertCanModify(membership, row);
+  await db.$transaction((tx) => softDeleteDocument(tx, membership, row, now));
+}
 
-  await db.$transaction(async (tx) => {
-    const purgeAfter = row.status === "PENDING" ? now : new Date(now.getTime() + DELETED_DOCUMENT_RETENTION_DAYS * DAY_MS);
-    const changed = await tx.document.updateMany({
-      where: { id: documentId, organizationId: membership.organizationId, status: row.status },
-      data: { status: "DELETED", deletedAt: now, deletedById: membership.userId, purgeAfter },
-    });
-    if (changed.count === 0) throw errors.documentNotFound(); // supprimé ou finalisé entre-temps
-
-    if (row.status === "AVAILABLE") {
-      await releaseDocument(tx, membership.organizationId, row.sizeBytes, row.archivedAt !== null, now);
-    } else {
-      const upload = await tx.documentUpload.findUnique({ where: { documentId } });
-      if (upload && upload.status === "PENDING") {
-        await tx.documentUpload.update({ where: { id: upload.id }, data: { status: "FAILED", failureReason: "deleted" } });
-        await releaseReservation(tx, membership.organizationId, upload.reservedBytes, now);
-      }
-    }
-    await recordActivity(tx, { action: "document.deleted", organizationId: membership.organizationId, actorUserId: membership.userId, resourceType: "document", resourceId: documentId, metadata: { name: row.name, sizeBytes: Number(row.sizeBytes) } });
+/** La suppression logique d'UN document dans une transaction : état, place rendue, historique. Sert aussi à la suppression groupée. */
+export async function softDeleteDocument(tx: Tx, membership: Membership, row: Pick<DocumentRow, "id" | "name" | "status" | "sizeBytes" | "archivedAt">, now: Date): Promise<void> {
+  const purgeAfter = row.status === "PENDING" ? now : new Date(now.getTime() + DELETED_DOCUMENT_RETENTION_DAYS * DAY_MS);
+  const changed = await tx.document.updateMany({
+    where: { id: row.id, organizationId: membership.organizationId, status: row.status },
+    data: { status: "DELETED", deletedAt: now, deletedById: membership.userId, purgeAfter },
   });
+  if (changed.count === 0) throw errors.documentNotFound(); // supprimé ou finalisé entre-temps
+
+  if (row.status === "AVAILABLE") {
+    await releaseDocument(tx, membership.organizationId, row.sizeBytes, row.archivedAt !== null, now);
+  } else {
+    const upload = await tx.documentUpload.findUnique({ where: { documentId: row.id } });
+    if (upload && upload.status === "PENDING") {
+      await tx.documentUpload.update({ where: { id: upload.id }, data: { status: "FAILED", failureReason: "deleted" } });
+      await releaseReservation(tx, membership.organizationId, upload.reservedBytes, now);
+    }
+  }
+  await recordActivity(tx, { action: "document.deleted", organizationId: membership.organizationId, actorUserId: membership.userId, resourceType: "document", resourceId: row.id, metadata: { name: row.name, sizeBytes: Number(row.sizeBytes) } });
 }
 
 // ------------------------------------------------------------------ archive

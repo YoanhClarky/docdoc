@@ -1,4 +1,4 @@
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import type { ObjectStorage } from "./object-storage";
@@ -79,6 +79,25 @@ export function createS3Storage(options: S3StorageOptions): ObjectStorage {
     async delete(key) {
       try {
         await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+      } catch (error) {
+        throw storageUnavailable(error);
+      }
+    },
+
+    async getStream(key) {
+      try {
+        const result = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+        if (!result.Body) throw new Error("réponse S3 sans corps");
+        return (result.Body as unknown as { transformToWebStream(): ReadableStream<Uint8Array> }).transformToWebStream();
+      } catch (error) {
+        throw storageUnavailable(error);
+      }
+    },
+
+    async copy(sourceKey, destinationKey) {
+      try {
+        // La copie se fait chez S3 (jusqu'à 5 Gio en une opération, la taille maximale d'un document) : le délai est plus long que pour les autres appels.
+        await client.send(new CopyObjectCommand({ Bucket: bucket, Key: destinationKey, CopySource: `${bucket}/${sourceKey}`, MetadataDirective: "COPY" }), { requestTimeout: 10 * 60_000 });
       } catch (error) {
         throw storageUnavailable(error);
       }

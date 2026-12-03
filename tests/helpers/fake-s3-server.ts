@@ -110,7 +110,39 @@ export async function startFakeS3(options: { bucket: string; region: string; /**
       return xml(res, 404, "NoSuchBucket", "The specified bucket does not exist");
     }
 
-    // PUT et GET passent par une adresse signée : sans signature valide, refus. HEAD et DELETE sont reconnus tels quels.
+    // Les appels du serveur lui-même (kit AWS) sont signés par en-tête (Authorization), pas par une adresse : lecture en flux et copie.
+    // On vérifie la portée des identifiants (clé d'accès, région, service), pas le calcul de la signature (les adresses signées, elles, le sont).
+    const headerSigned = /^AWS4-HMAC-SHA256 Credential=([^/]+)\/\d{8}\/([^/]+)\/s3\/aws4_request/.exec(String(req.headers.authorization ?? ""));
+    const headerAuthorized = headerSigned?.[1] === TEST_CREDENTIALS.accessKeyId && headerSigned?.[2] === options.region;
+    const copySource = req.headers["x-amz-copy-source"];
+    if (req.method === "PUT" && copySource) {
+      if (!headerAuthorized) {
+        log("no-signature");
+        return xml(res, 403, "AccessDenied", "Access Denied");
+      }
+      const [sourceBucket, ...sourceRest] = decodeURIComponent(String(copySource)).replace(/^\//, "").split("/");
+      const source = sourceBucket === options.bucket ? objects.get(sourceRest.join("/")) : undefined;
+      if (!source) {
+        log("not-found");
+        return xml(res, 404, "NoSuchKey", "The specified key does not exist.");
+      }
+      objects.set(key, { body: Buffer.from(source.body), contentType: source.contentType });
+      log("ok");
+      res.writeHead(200, { "Content-Type": "application/xml" });
+      return res.end(`<?xml version="1.0" encoding="UTF-8"?><CopyObjectResult><ETag>"fake"</ETag><LastModified>${new Date(now()).toISOString()}</LastModified></CopyObjectResult>`);
+    }
+    if (req.method === "GET" && !presigned && headerAuthorized) {
+      const found = objects.get(key);
+      if (!found) {
+        log("not-found");
+        return xml(res, 404, "NoSuchKey", "The specified key does not exist.");
+      }
+      log("ok");
+      res.writeHead(200, { "Content-Type": found.contentType, "Content-Length": found.body.length });
+      return res.end(found.body);
+    }
+
+    // PUT et GET d'un navigateur passent par une adresse signée : sans signature valide, refus. HEAD et DELETE sont reconnus tels quels.
     if (req.method === "PUT" || req.method === "GET") {
       const verdict = verifyPresigned(req, url);
       if (verdict !== "ok") {

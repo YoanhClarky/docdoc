@@ -23,7 +23,7 @@ function contentTypeOf(file: File): string {
   return /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(type) ? type : "application/octet-stream";
 }
 
-export function uploadFile(organizationId: string, file: File, onProgress: (fraction: number) => void): UploadHandle {
+export function uploadFile(organizationId: string, file: File, onProgress: (fraction: number) => void, folderId: string | null = null): UploadHandle {
   const xhr = new XMLHttpRequest();
   let cancelled = false;
   let pendingId: string | null = null;
@@ -39,7 +39,7 @@ export function uploadFile(organizationId: string, file: File, onProgress: (frac
 
     const { data } = await api<InitiateResponse>(`/organizations/${organizationId}/documents/upload/initiate`, {
       method: "POST",
-      body: { name: file.name, size: file.size, contentType: contentTypeOf(file) },
+      body: { name: file.name, size: file.size, contentType: contentTypeOf(file), ...(folderId ? { folderId } : {}) },
     });
     pendingId = data.document.id;
     if (cancelled) {

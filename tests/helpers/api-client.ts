@@ -39,6 +39,8 @@ export interface ApiResult {
   body: any;
   headers: Headers;
   setCookies: string[];
+  /** Le corps tel quel (octets), pour une réponse qui n'est pas du JSON (une archive ZIP). Seulement avec `binary: true`. */
+  bytes?: Buffer;
 }
 
 export interface CallOptions {
@@ -50,6 +52,8 @@ export interface CallOptions {
   origin?: string | null;
   /** Envoyer les cookies du « navigateur » (oui par défaut). */
   withCookies?: boolean;
+  /** Lire le corps comme des octets (`bytes`) au lieu de JSON. */
+  binary?: boolean;
 }
 
 export const APP_ORIGIN = "http://localhost:3000";
@@ -110,6 +114,7 @@ export class ApiClient {
     const setCookies = response.headers.getSetCookie();
     this.absorb(setCookies);
 
+    if (options.binary) return { status: response.status, body: null, headers: response.headers, setCookies, bytes: Buffer.from(await response.arrayBuffer()) };
     const text = await response.text();
     return { status: response.status, body: text ? JSON.parse(text) : null, headers: response.headers, setCookies };
   }

@@ -23,6 +23,21 @@ export const MAX_FOLDER_DEPTH = 8;
 /** Nombre de dossiers par organisation. */
 export const MAX_FOLDERS_PER_ORGANIZATION = 2_000;
 
+/** Une sélection (fichiers et dossiers cochés) : au plus tant de fichiers et de dossiers choisis directement. */
+export const MAX_SELECTION_DOCUMENTS = 200;
+export const MAX_SELECTION_FOLDERS = 100;
+
+/** Une opération groupée (déplacer, copier, supprimer) ne touche pas plus de fichiers, dossiers compris : une transaction reste courte. */
+export const MAX_BULK_DOCUMENTS = 1_000;
+
+/** Une archive ZIP : nombre et taille totale plafonnés (pas de Zip64, mémoire et bande passante du serveur protégées). */
+export const MAX_ZIP_FILES = 500;
+export const MAX_ZIP_BYTES = 2 * GIB;
+/** Le billet de téléchargement groupé vaut deux minutes et un seul usage. */
+export const ZIP_TICKET_SECONDS = 120;
+/** Archives ZIP qu'une même personne peut recevoir en même temps. */
+export const MAX_CONCURRENT_ZIPS_PER_USER = 2;
+
 /** Les clés S3 sont toujours fabriquées ici, jamais reçues du client : tenants/<organisation>/files/<document>. */
 export function documentKey(organizationId: string, documentId: string): string {
   return `tenants/${organizationId}/files/${documentId}`;

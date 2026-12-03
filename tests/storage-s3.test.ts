@@ -154,6 +154,44 @@ describe("lecture, suppression et téléchargement", () => {
     expect((await fetch(signed.url)).status).toBe(403); // expirée
   });
 
+  it("getStream lit le contenu exact en flux, par une requête signée avec les identifiants du serveur", async () => {
+    const content = Buffer.alloc(300_000, "ab"); // plusieurs morceaux
+    const up = await storage.presignUpload({ key: KEY, sizeBytes: content.length, contentType: "application/octet-stream", expiresInSeconds: 900 });
+    await put(up.url, content, up.headers);
+    const stream = await storage.getStream(KEY);
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of stream as unknown as AsyncIterable<Uint8Array>) chunks.push(chunk);
+    expect(Buffer.concat(chunks).equals(content)).toBe(true);
+    expect(fake.requests.at(-1)).toMatchObject({ method: "GET", presigned: false, verdict: "ok" });
+  });
+
+  it("getStream sur un objet absent, ou pendant une panne, devient une erreur 503 sans détail", async () => {
+    await expect(storage.getStream(`${KEY}-absent`)).rejects.toMatchObject({ code: "STORAGE_UNAVAILABLE", status: 503 });
+    fake.failNext(500, 3);
+    await expect(storage.getStream(KEY)).rejects.toMatchObject({ code: "STORAGE_UNAVAILABLE", status: 503 });
+  });
+
+  it("copy duplique l'objet chez S3 sous une autre clé (contenu et type identiques), sans rien lire ni envoyer par le serveur", async () => {
+    const up = await storage.presignUpload({ key: KEY, sizeBytes: 5, contentType: "application/pdf", expiresInSeconds: 900 });
+    await put(up.url, "%PDF-", up.headers);
+    const COPY = "tenants/11111111-1111-4111-8111-111111111111/files/44444444-4444-4444-8444-444444444444";
+    await storage.copy(KEY, COPY);
+    expect(await storage.head(COPY)).toMatchObject({ sizeBytes: 5, contentType: "application/pdf" });
+    expect(fake.objects.get(COPY)?.body.toString()).toBe("%PDF-");
+    expect(fake.objects.has(KEY)).toBe(true); // l'original reste
+    const request = fake.requests.find((entry) => entry.method === "PUT" && entry.path.endsWith("44444444-4444-4444-8444-444444444444"));
+    expect(request).toMatchObject({ presigned: false, verdict: "ok" });
+  });
+
+  it("copy d'un objet absent, ou pendant une panne, devient une erreur 503", async () => {
+    await expect(storage.copy(`${KEY}-absent`, `${KEY}-copie`)).rejects.toMatchObject({ code: "STORAGE_UNAVAILABLE", status: 503 });
+    const up = await storage.presignUpload({ key: KEY, sizeBytes: 3, contentType: "text/plain", expiresInSeconds: 900 });
+    await put(up.url, "abc", up.headers);
+    fake.failNext(503, 3);
+    await expect(storage.copy(KEY, `${KEY}-copie`)).rejects.toMatchObject({ code: "STORAGE_UNAVAILABLE", status: 503 });
+    expect(fake.objects.has(`${KEY}-copie`)).toBe(false);
+  });
+
   it("le nom de téléchargement ne peut ni casser l'en-tête ni y injecter quoi que ce soit", () => {
     const header = contentDispositionFor('rapport"; filename="evil.exe\r\nSet-Cookie: x=1\\é/../.txt');
     expect(header).not.toMatch(/[\r\n]/);

@@ -51,11 +51,18 @@ export interface HandlerResult {
   data: unknown;
   meta?: unknown;
   cookies?: CookieOperation[];
+  /** Une réponse déjà prête, envoyée telle quelle (un fichier ou une archive en flux) au lieu de l'enveloppe JSON habituelle. */
+  raw?: Response;
 }
 
 /** Réponse de succès. `ok({...}, { cookies })` pour poser ou effacer le cookie de session. */
 export function ok(data: unknown, extra: Omit<HandlerResult, "data"> = {}): HandlerResult {
   return { data, ...extra };
+}
+
+/** Une réponse en flux (téléchargement d'une archive) : le contrôleur applique les mêmes contrôles qu'ailleurs, puis la renvoie telle quelle. */
+export function stream(response: Response): HandlerResult {
+  return { data: null, raw: response };
 }
 
 export interface RouteContext<P, Q, B, A> {
@@ -84,7 +91,7 @@ interface RouteConfig<P, Q, B, A> {
 }
 
 type NextRouteContext = { params: Promise<Record<string, string | string[]>> };
-export type RouteHandler = (request: NextRequest, context: NextRouteContext) => Promise<NextResponse>;
+export type RouteHandler = (request: NextRequest, context: NextRouteContext) => Promise<Response>;
 
 function zodToAppError(error: ZodError): AppError {
   const details = error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message }));
@@ -141,8 +148,15 @@ function build<P, Q, B, A>(config: RouteConfig<P, Q, B, A>, needsSession: boolea
       enforce(config.limits?.({ params, query, body, ip, auth }) ?? []);
 
       const result = await config.handler({ request, params, query, body, auth, ip, userAgent, requestId });
-      const response = successResponse(result.data, requestId, { status: result.status, meta: result.meta });
-      applyCookies(response, result.cookies);
+      let response: Response;
+      if (result.raw) {
+        response = result.raw;
+        response.headers.set("X-Request-Id", requestId);
+      } else {
+        const json = successResponse(result.data, requestId, { status: result.status, meta: result.meta });
+        applyCookies(json, result.cookies);
+        response = json;
+      }
       logger.info({ requestId, method: request.method, path: request.nextUrl.pathname, status: response.status, durationMs: Date.now() - startedAt, userId }, "requête");
       return response;
     } catch (caught) {

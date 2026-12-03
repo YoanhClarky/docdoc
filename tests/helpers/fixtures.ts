@@ -148,14 +148,14 @@ export interface UploadedDocument {
 export async function uploadDocument(
   user: TestUser,
   organizationId: string,
-  options: { name?: string; size?: number; contentType?: string; folderId?: string | null } = {},
+  options: { name?: string; size?: number; contentType?: string; folderId?: string | null; /** Le contenu réel du fichier (la taille en découle). */ content?: Buffer } = {},
 ): Promise<UploadedDocument> {
-  const size = options.size ?? 1000;
+  const size = options.content?.length ?? options.size ?? 1000;
   const contentType = options.contentType ?? "application/pdf";
   const name = options.name ?? "contrat.pdf";
   const initiated = await user.client.post(`/api/v1/organizations/${organizationId}/documents/upload/initiate`, { name, size, contentType, ...(options.folderId !== undefined && { folderId: options.folderId }) });
   if (initiated.status !== 201) throw new Error(`initiate : ${initiated.status} ${JSON.stringify(initiated.body)}`);
-  const put = memoryStorage().clientPut(initiated.body.data.upload.url, { size, contentType });
+  const put = memoryStorage().clientPut(initiated.body.data.upload.url, { size, contentType, ...(options.content ? { body: options.content } : {}) });
   if (put.status !== 200) throw new Error(`envoi vers S3 refusé : ${put.status}`);
   const completed = await user.client.post(`/api/v1/organizations/${organizationId}/documents/upload/complete`, { documentId: initiated.body.data.document.id });
   if (completed.status !== 200) throw new Error(`complete : ${completed.status} ${JSON.stringify(completed.body)}`);

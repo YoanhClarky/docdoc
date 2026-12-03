@@ -115,7 +115,33 @@ Des dossiers **logiques** (des lignes de la base : dans S3, tout est à plat). U
 | `GET …/folders` | `documents.read` | | `{ folders: [{ id, name, parentId, createdAt, updatedAt }] }`, à plat (le client reconstruit l'arbre avec `parentId`) |
 | `POST …/folders` | `folders.manage`, e-mail vérifié | `name`, `parentId` (facultatif) | `201 { folder }`. `409 NAME_ALREADY_USED` |
 | `PATCH …/folders/:folderId` | `folders.manage`, e-mail vérifié | `name` et/ou `parentId` (`null` : racine) | `{ folder }`. Jamais dans lui-même ni dans un de ses sous-dossiers |
-| `DELETE …/folders/:folderId` | `folders.manage`, e-mail vérifié | | `200`. Un dossier qui contient quelque chose est refusé : `409 FOLDER_NOT_EMPTY` (`details : { folders, documents }`) |
+| `DELETE …/folders/:folderId` | `folders.manage`, e-mail vérifié | | `200`. Un dossier qui contient quelque chose est refusé : `409 FOLDER_NOT_EMPTY` (`details : { folders, documents }`). Pour supprimer un dossier avec son contenu : `POST …/items/delete` |
+
+La liste des documents (`GET …/documents`) accepte `folderId` : `root` (la racine seulement), l'identifiant d'un dossier (son contenu), ou rien (tous les dossiers : c'est ce que fait l'écran pendant une recherche ou avec un filtre). Les membres simples ne gèrent pas la structure (`folders.manage`) mais **rangent** leurs fichiers dans les dossiers existants. Les noms de dossiers sont visibles de tous les membres, jamais le contenu des fichiers qu'ils ne voient pas.
+
+### Opérations groupées : déplacer, copier, supprimer, télécharger en ZIP
+
+Toutes prennent une **sélection** : `{ documentIds: [uuid], folderIds: [uuid] }` (200 fichiers et 100 dossiers choisis au plus, au moins un élément, objets stricts). Un dossier désigne **tout son contenu** (sous-dossiers compris) ; au plus **1 000 fichiers** au total par opération. Règles communes :
+
+- **Tout ou rien** : si un seul élément est refusé (droit, nom déjà pris, quota, panne de S3), rien n'est modifié.
+- Un identifiant inconnu, d'une autre organisation ou **qu'on n'a pas le droit de voir** (fichier privé d'un autre membre) fait échouer toute l'opération avec la **même réponse qu'un identifiant inexistant** (`404`) : on ne révèle pas lequel.
+- Choisir un dossier **ne donne pas accès** aux fichiers des autres membres qu'il contient : seuls ceux qu'on voit sont lus, copiés ou archivés.
+- Les droits sont ceux des opérations à l'unité, vérifiés pour chaque élément : un fichier n'est déplaçable et supprimable que par son auteur ou par ceux qui gèrent les documents ; les **dossiers exigent `folders.manage`** (propriétaire et administrateurs), et supprimer un dossier exige en plus `documents.manage`.
+- Chaque élément déplacé, copié ou supprimé est écrit dans l'historique (une ligne par élément).
+
+| Route | Permission | Corps | Réponse |
+| --- | --- | --- | --- |
+| `POST …/items/move` | e-mail vérifié | sélection + `targetFolderId` (`null` : racine) | `{ moved: { documents, folders } }`. Refus : un dossier dans lui-même ou un de ses sous-dossiers (`400`), plus de 8 niveaux (`400`), un nom de dossier déjà pris à l'arrivée (`409 NAME_ALREADY_USED`, `details : { names }`), un fichier archivé (`409 INVALID_STATE`), un dossier et un de ses fichiers choisis ensemble (`400`) |
+| `POST …/items/copy` | `documents.upload` (+ `folders.manage` pour un dossier), e-mail vérifié | sélection + `targetFolderId` | `201 { copied: { documents, folders, bytes } }`. La copie se fait **chez S3** (rien ne transite par le serveur). Les copies appartiennent à la personne qui copie, ne gardent aucun partage, et se nomment « nom (copie).ext », « nom (copie 2).ext »... si le nom est pris. La place est **réservée d'un coup** (`403 STORAGE_QUOTA_EXCEEDED` sinon) ; si une copie échoue (`503`), la place est rendue et rien n'est créé |
+| `POST …/items/delete` | e-mail vérifié | sélection | `{ deleted: { documents, folders } }`. Les dossiers sont supprimés **avec** tout leur contenu (envois en cours compris) ; les fichiers sont supprimés « logiquement » (place rendue tout de suite, effacement S3 après la période de conservation) |
+| `POST …/items/zip` | `documents.download`, e-mail vérifié | sélection | `201 { download: { url, expiresAt, files, bytes, filename } }` : un **billet** à usage unique, valable deux minutes. `400` si aucun fichier (les dossiers vides ne sont pas inclus), `413 ARCHIVE_TOO_LARGE` au-delà de **500 fichiers ou 2 Gio** (`details : { files, bytes, maxFiles, maxBytes }`) |
+| `GET …/downloads/:ticketId` | `documents.download` | | **L'archive ZIP, en flux** (`application/zip`, `Content-Disposition: attachment`). À ouvrir comme un lien (le navigateur la télécharge en flux), pas avec `fetch`. Le billet est consommé : inconnu, déjà utilisé, expiré, d'une autre personne ou d'une autre organisation : `404`. La visibilité des fichiers est **revérifiée à cet instant** ; au plus 2 archives en même temps par personne (`429`) |
+
+L'archive est fabriquée en flux (les fichiers sont lus un à un depuis S3, jamais gardés en entier en mémoire), sans compression, sans Zip64. Les chemins viennent de la base : pas de `..`, pas de barre initiale, pas de caractère de contrôle ni de caractère interdit sous Windows, et deux fichiers du même nom ne s'écrasent pas (« doublon (2).txt »). Une panne de S3 en cours de route **interrompt** le flux (jamais une archive silencieusement incomplète). Chaque archive remise est écrite dans l'historique (`document.zip_downloaded`).
+
+### Historique des opérations
+
+`GET …/activity` (`activity.read` : propriétaire et administrateurs) : `{ activity: [{ id, action, actor: { id, name } ou null, resourceType, resourceId, metadata, createdAt }] }`, du plus récent au plus ancien, avec `meta` de pagination. Filtres : `category` (`all`, `files`, `folders`, `sharing`, `team`), `actorId`, `from`, `to`, `page`, `pageSize` (100 au plus). Les lignes sont celles de **cette** organisation ; ni clé S3, ni adresse signée, ni adresse IP. Actions : `document.uploaded`, `upload_failed`, `downloaded`, `zip_downloaded`, `renamed`, `moved`, `copied`, `deleted`, `archived`, `restored`, `purged`, `shared`, `share_revoked`, `folder.created`, `renamed`, `moved`, `copied`, `deleted`, et celles de l'équipe.
 
 ### Qui voit quels documents
 
@@ -210,6 +236,7 @@ Actions du journal : `organization.status_changed`, `subscription.assigned`, `su
 | `SUBSCRIPTION_INACTIVE` | 403 | abonnement suspendu, expiré ou annulé |
 | `FEATURE_NOT_AVAILABLE` | 403 | fonctionnalité hors de l'offre |
 | `STORAGE_QUOTA_EXCEEDED` | 403 | plus de place dans le stockage de l'offre (`details`) |
+| `ARCHIVE_TOO_LARGE` | 413 | archive ZIP au-delà de 500 fichiers ou de 2 Gio (`details`) |
 | `ARCHIVE_NOT_AVAILABLE`, `ARCHIVE_QUOTA_EXCEEDED` | 403 | pas d'abonnement d'archive actif ; archive pleine (`details`) |
 | `DOCUMENT_NOT_FOUND`, `FOLDER_NOT_FOUND` | 404 | inexistant **ou** d'une autre organisation (même réponse) |
 | `RECIPIENT_NOT_FOUND` | 422 | destinataire d'un partage qui n'est pas un membre actif de l'organisation (`details : { invalid }`) |

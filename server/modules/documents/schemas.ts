@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { DOCUMENT_KINDS } from "@/lib/document-kinds";
-import { MAX_DOCUMENT_BYTES } from "@/server/config/storage";
+import { MAX_DOCUMENT_BYTES, MAX_SELECTION_DOCUMENTS, MAX_SELECTION_FOLDERS } from "@/server/config/storage";
 import { cleanName } from "@/server/lib/text";
 
 /**
@@ -96,3 +96,24 @@ export const createFolderSchema = z.strictObject({ name: folderNameSchema, paren
 export const updateFolderSchema = z
   .strictObject({ name: folderNameSchema.optional(), parentId: id("dossier").nullable().optional() })
   .refine((value) => Object.keys(value).length > 0, "Aucune modification demandée");
+
+// ------------------------------------------------------------------ opérations groupées
+
+const idList = (label: string, max: number) =>
+  z
+    .array(id(label), { error: `Une liste d'identifiants de ${label} est attendue` })
+    .max(max, `${max} ${label}s au plus par opération`)
+    .default([])
+    .transform((list) => [...new Set(list)]);
+
+const selectionShape = { documentIds: idList("document", MAX_SELECTION_DOCUMENTS), folderIds: idList("dossier", MAX_SELECTION_FOLDERS) };
+const notEmpty = (value: { documentIds: string[]; folderIds: string[] }) => value.documentIds.length + value.folderIds.length > 0;
+const EMPTY_SELECTION = "Choisissez au moins un fichier ou un dossier";
+
+/** Ce qui est coché : des fichiers et des dossiers (un dossier désigne tout son contenu). */
+export const selectionSchema = z.strictObject(selectionShape).refine(notEmpty, EMPTY_SELECTION);
+
+/** Déplacer ou copier une sélection vers un dossier (null : la racine). */
+export const transferItemsSchema = z.strictObject({ ...selectionShape, targetFolderId: id("dossier").nullable() }).refine(notEmpty, EMPTY_SELECTION);
+
+export const downloadTicketParamsSchema = z.strictObject({ id: id("organisation"), ticketId: id("téléchargement") });

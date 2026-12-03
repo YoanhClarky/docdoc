@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, DOCUMENT_KINDS, KIND_LABELS, api, formatBytes, formatDate, kindOf, pageMeta, planLabel, roleLabel, type DocumentItem, type DocumentKind, type MemberItem, type PageMeta, type PlanInfo, type Usage } from "@/lib/api";
+import { ApiError, DOCUMENT_KINDS, KIND_LABELS, api, formatBytes, formatDate, kindOf, pageMeta, planLabel, roleLabel, type DocumentItem, type DocumentKind, type FolderItem, type MemberItem, type PageMeta, type PlanInfo, type Usage } from "@/lib/api";
 import { uploadFile } from "@/lib/upload";
+import { useFolderParam } from "@/lib/use-folder-param";
 
 import { FileName } from "./file-name";
-import { ArrowUpwardIcon, FilterIcon, SearchIcon, UploadIcon } from "./icons";
+import { DeleteSelectionDialog, NewFolderDialog, RenameFolderDialog, TransferDialog, withDescendants } from "./folder-dialogs";
+import { ArrowUpwardIcon, ChevronRightIcon, ContentCopyIcon, CreateNewFolderIcon, DeleteIcon, DownloadIcon, DriveFileMoveIcon, FilterIcon, FolderIcon, SearchIcon, UploadIcon } from "./icons";
 import { Modal } from "./modal";
 import { Pagination } from "./pagination";
 import { ShareDialog } from "./share-dialog";
@@ -15,6 +17,9 @@ import { LINK, TABLE, TD, TH, TR } from "./table-styles";
 import { Badge, Button, Card, TextField } from "./ui";
 
 const ALERT = "rounded border border-bad bg-bad-soft px-3 py-2 text-sm text-bad";
+const NOTICE = "rounded border border-ok bg-ok-soft px-3 py-2 text-sm text-ok";
+const EMPTY_SELECTION: ReadonlySet<string> = new Set();
+const CHECKBOX = "size-[18px] cursor-pointer accent-brand";
 
 interface UploadRow {
   id: number;
@@ -162,8 +167,10 @@ function rangeBounds(params: Params): { from?: string; to?: string } {
   return {};
 }
 
-function listPath(base: string, params: Params): string {
+/** `folder` : « root » ou l'identifiant d'un dossier pour n'en lister que le contenu ; null pour chercher dans tous les dossiers (recherche ou filtre actif). */
+function listPath(base: string, params: Params, folder: string | null): string {
   const qs = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize), sort: params.sort, order: params.order });
+  if (folder) qs.set("folderId", folder);
   if (params.q) qs.set("q", params.q);
   if (params.kind) qs.set("kind", params.kind);
   if (params.uploadedBy) qs.set("uploadedBy", params.uploadedBy);
@@ -194,8 +201,11 @@ function Workspace({
 }) {
   const { refreshUsage } = useSession();
   const base = `/organizations/${organizationId}`;
+  const [openFolderId, openFolder] = useFolderParam();
+  const canManageFolders = role === "OWNER" || role === "ADMIN"; // folders.manage : créer, renommer, supprimer, déplacer des dossiers
 
   // ---------------------------------------------------------------- la liste : recherche, filtres, tri, pages
+  const [folders, setFolders] = useState<FolderItem[]>([]);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [meta, setMeta] = useState<PageMeta>({ page: 1, pageSize: 25, total: 0, totalPages: 1 });
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -210,10 +220,25 @@ function Workspace({
   /** Change un réglage. Tout changement de filtre, de tri ou de recherche revient à la première page ; seule la page elle-même reste. */
   const update = useCallback((patch: Partial<Params>) => setParams((current) => ({ ...current, ...patch, page: patch.page ?? 1 })), []);
 
+  // Une recherche ou un filtre cherche dans TOUS les dossiers (liste à plat) ; sinon on voit le contenu du dossier ouvert.
+  const globalMode = params.q !== "" || activeFilterCount(params) > 0;
+  const folderScope = globalMode ? null : (openFolderId ?? "root");
+
+  // Les dossiers : pour les lignes de dossier, le fil d'Ariane et le choix d'une destination.
+  useEffect(() => {
+    let alive = true;
+    api<{ folders: FolderItem[] }>(`${base}/folders`)
+      .then(({ data }) => alive && setFolders(data.folders))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [base, reloadKey]);
+
   // Seule la réponse de la dernière requête compte : une frappe rapide en lance plusieurs, la plus ancienne peut arriver après.
   useEffect(() => {
     let alive = true;
-    api<{ documents: DocumentItem[] }>(listPath(base, params))
+    api<{ documents: DocumentItem[] }>(listPath(base, params, folderScope))
       .then(({ data, meta: raw }) => {
         if (!alive) return;
         const next = pageMeta(raw);
@@ -234,7 +259,7 @@ function Workspace({
     return () => {
       alive = false;
     };
-  }, [base, params, reloadKey]);
+  }, [base, params, folderScope, reloadKey]);
 
   // La recherche part 300 ms après la dernière frappe.
   useEffect(() => {
@@ -270,7 +295,8 @@ function Workspace({
       queue.current = queue.current.then(async () => {
         let cancelled = false;
         patchUpload(id, { state: "uploading" });
-        const handle = uploadFile(organizationId, file, (fraction) => patchUpload(id, { progress: fraction }));
+        // Dans le dossier ouvert ; pendant une recherche (liste à plat), à la racine.
+        const handle = uploadFile(organizationId, file, (fraction) => patchUpload(id, { progress: fraction }), folderScope && folderScope !== "root" ? folderScope : null);
         patchUpload(id, {
           cancel: () => {
             cancelled = true;
@@ -300,6 +326,95 @@ function Workspace({
   const [sharing, setSharing] = useState<DocumentItem | null>(null);
 
   const canModify = (item: DocumentItem) => role === "OWNER" || role === "ADMIN" || item.createdBy?.id === userId;
+
+  // ---------------------------------------------------------------- dossiers, sélection multiple, opérations groupées
+  const [notice, setNotice] = useState<string | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [renamingFolder, setRenamingFolder] = useState<FolderItem | null>(null);
+  const [transfer, setTransfer] = useState<"move" | "copy" | null>(null);
+  const [deletingSelection, setDeletingSelection] = useState(false);
+  const [zipBusy, setZipBusy] = useState(false);
+
+  /** La sélection n'appartient qu'à la vue où elle a été faite : changer de dossier, de page ou de recherche la remet à zéro. */
+  const scopeKey = `${openFolderId ?? "root"}|${globalMode}|${params.page}`;
+  const [selection, setSelection] = useState<{ scope: string; keys: ReadonlySet<string> }>({ scope: "", keys: new Set() });
+  const selected: ReadonlySet<string> = selection.scope === scopeKey ? selection.keys : EMPTY_SELECTION;
+  const setSelected = (keys: ReadonlySet<string>) => setSelection({ scope: scopeKey, keys });
+  const toggleSelected = (key: string) => {
+    const next = new Set(selected);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setSelected(next);
+  };
+
+  /** Les dossiers affichés : les sous-dossiers du dossier ouvert, sur la première page seulement (pas de répétition d'une page à l'autre). */
+  const visibleFolders = globalMode || params.page > 1 ? [] : folders.filter((folder) => folder.parentId === openFolderId).toSorted((a, b) => a.name.localeCompare(b.name, "fr"));
+  const selectedDocuments = documents.filter((item) => selected.has(`d:${item.id}`));
+  const selectedFolders = visibleFolders.filter((folder) => selected.has(`f:${folder.id}`));
+  const selectionCount = selectedDocuments.length + selectedFolders.length;
+  const allRowsSelected = visibleFolders.length + documents.length > 0 && selectionCount === visibleFolders.length + documents.length;
+  const everyDocumentModifiable = selectedDocuments.every(canModify);
+  const canMoveSelection = everyDocumentModifiable && (selectedFolders.length === 0 || canManageFolders);
+  const canDeleteSelection = canMoveSelection;
+  const canCopySelection = selectedFolders.length === 0 || canManageFolders;
+
+  /** Le chemin du dossier ouvert, de la racine jusqu'à lui (fil d'Ariane). */
+  const trail: FolderItem[] = [];
+  for (let cursor = openFolderId ? folders.find((folder) => folder.id === openFolderId) : undefined; cursor && trail.length < 20; cursor = cursor.parentId ? folders.find((folder) => folder.id === cursor!.parentId) : undefined) trail.unshift(cursor);
+
+  const goTo = (folderId: string | null) => {
+    update({ page: 1 });
+    openFolder(folderId);
+  };
+
+  /** Lance le téléchargement groupé : un billet (POST) puis l'adresse du flux, que le navigateur télécharge lui-même. */
+  async function downloadZip(documentIds: string[], folderIds: string[]) {
+    setZipBusy(true);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const { data } = await api<{ download: { url: string; filename: string; files: number; bytes: number } }>(`${base}/items/zip`, { method: "POST", body: { documentIds, folderIds } });
+      const link = document.createElement("a");
+      link.href = data.download.url;
+      link.download = data.download.filename;
+      link.rel = "noopener";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setNotice(`Archive « ${data.download.filename} » en préparation : ${data.download.files} ${data.download.files > 1 ? "fichiers" : "fichier"}, ${formatBytes(data.download.bytes)}.`);
+    } catch (caught) {
+      setActionError(caught instanceof ApiError ? caught.message : "Le téléchargement groupé a échoué.");
+    } finally {
+      setZipBusy(false);
+    }
+  }
+
+  const folderName = (id: string | null) => (id ? (folders.find((folder) => folder.id === id)?.name ?? "") : "la racine");
+
+  async function runTransfer(mode: "move" | "copy", targetFolderId: string | null) {
+    const body = { documentIds: selectedDocuments.map((item) => item.id), folderIds: selectedFolders.map((folder) => folder.id), targetFolderId };
+    const { data } = await api<{ moved?: { documents: number; folders: number }; copied?: { documents: number; folders: number } }>(`${base}/items/${mode}`, { method: "POST", body });
+    const done = data.moved ?? data.copied ?? { documents: 0, folders: 0 };
+    const total = done.documents + done.folders;
+    setNotice(
+      total === 0
+        ? "Rien n'a changé : ces éléments sont déjà à cet endroit."
+        : `${mode === "move" ? "Déplacé" : "Copié"} : ${[done.folders > 0 ? `${done.folders} ${done.folders > 1 ? "dossiers" : "dossier"}` : "", done.documents > 0 ? `${done.documents} ${done.documents > 1 ? "fichiers" : "fichier"}` : ""].filter(Boolean).join(" et ")} vers ${targetFolderId ? `« ${folderName(targetFolderId)} »` : "la racine"}.`,
+    );
+    setTransfer(null);
+    setSelected(EMPTY_SELECTION);
+    reload();
+    void refreshUsage();
+  }
+
+  async function runDelete() {
+    const { data } = await api<{ deleted: { documents: number; folders: number } }>(`${base}/items/delete`, { method: "POST", body: { documentIds: selectedDocuments.map((item) => item.id), folderIds: selectedFolders.map((folder) => folder.id) } });
+    setNotice(`Supprimé : ${data.deleted.folders > 0 ? `${data.deleted.folders} ${data.deleted.folders > 1 ? "dossiers" : "dossier"}, ` : ""}${data.deleted.documents} ${data.deleted.documents > 1 ? "fichiers" : "fichier"}.`);
+    setDeletingSelection(false);
+    setSelected(EMPTY_SELECTION);
+    reload();
+    void refreshUsage();
+  }
 
   async function download(item: DocumentItem) {
     setBusyId(item.id);
@@ -336,6 +451,32 @@ function Workspace({
             Renommer
           </Button>
           <Button variant="text" onClick={() => setDeleting(item)} aria-label={`Supprimer ${item.name}`}>
+            Supprimer
+          </Button>
+        </>
+      ) : null}
+    </>
+  );
+
+  /** Les actions d'un dossier : télécharger (ZIP) pour tous ; renommer et supprimer pour ceux qui gèrent les dossiers. */
+  const folderActions = (folder: FolderItem) => (
+    <>
+      <Button variant="text" onClick={() => void downloadZip([], [folder.id])} disabled={zipBusy} aria-label={`Télécharger le dossier ${folder.name} (ZIP)`}>
+        Télécharger
+      </Button>
+      {canManageFolders ? (
+        <>
+          <Button variant="text" onClick={() => setRenamingFolder(folder)} aria-label={`Renommer le dossier ${folder.name}`}>
+            Renommer
+          </Button>
+          <Button
+            variant="text"
+            onClick={() => {
+              setSelected(new Set([`f:${folder.id}`]));
+              setDeletingSelection(true);
+            }}
+            aria-label={`Supprimer le dossier ${folder.name}`}
+          >
             Supprimer
           </Button>
         </>
@@ -401,9 +542,16 @@ function Workspace({
               event.target.value = ""; // permet de choisir deux fois le même fichier
             }}
           />
-          <Button icon={<UploadIcon width={20} height={20} />} onClick={() => fileInput.current?.click()}>
-            Importer un fichier
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canManageFolders ? (
+              <Button variant="secondary" icon={<CreateNewFolderIcon width={20} height={20} />} onClick={() => setCreatingFolder(true)}>
+                Nouveau dossier
+              </Button>
+            ) : null}
+            <Button icon={<UploadIcon width={20} height={20} />} onClick={() => fileInput.current?.click()}>
+              Importer un fichier
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -475,11 +623,75 @@ function Workspace({
           </button>
         </p>
       ) : null}
+      {notice ? (
+        <p role="status" className={`${NOTICE} flex items-center justify-between gap-3`}>
+          <span>{notice}</span>
+          <button type="button" className="font-medium underline" onClick={() => setNotice(null)}>
+            Fermer
+          </button>
+        </p>
+      ) : null}
 
       <Card aria-labelledby="files-title">
         <h2 id="files-title" className="sr-only">
           Mes fichiers
         </h2>
+
+        {/* Où l'on est : le fil d'Ariane (dossier par dossier), ou l'indication que la recherche porte sur tous les dossiers. */}
+        <nav aria-label="Fil d'Ariane" className="flex min-h-12 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-line px-3 py-1.5 text-sm">
+          {globalMode ? (
+            <>
+              <span className="px-1 font-medium text-ink">Résultats dans tous les dossiers</span>
+              <Button
+                variant="text"
+                onClick={() => {
+                  setSearch("");
+                  update({ q: "", kind: "", uploadedBy: "", range: "all", from: "", to: "" });
+                }}
+              >
+                Revenir aux dossiers
+              </Button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={() => goTo(null)} aria-current={trail.length === 0 ? "page" : undefined} className="rounded px-2 py-1.5 font-medium text-ink hover:bg-hover aria-[current=page]:cursor-default aria-[current=page]:hover:bg-transparent">
+                Mes fichiers
+              </button>
+              {trail.map((folder, index) => (
+                <span key={folder.id} className="flex min-w-0 items-center gap-1">
+                  <ChevronRightIcon width={18} height={18} className="shrink-0 text-ink-2" />
+                  <button type="button" onClick={() => goTo(folder.id)} aria-current={index === trail.length - 1 ? "page" : undefined} title={folder.name} className="max-w-48 truncate rounded px-2 py-1.5 font-medium text-ink hover:bg-hover aria-[current=page]:cursor-default aria-[current=page]:hover:bg-transparent">
+                    {folder.name}
+                  </button>
+                </span>
+              ))}
+            </>
+          )}
+        </nav>
+
+        {/* La barre d'actions de la sélection : elle remplace la barre de recherche tant que quelque chose est coché. */}
+        {selectionCount > 0 ? (
+          <div role="toolbar" aria-label="Actions sur la sélection" className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-brand-soft px-4 py-2">
+            <span className="mr-2 font-medium text-brand-ink" data-testid="selection-count">
+              {selectionCount} {selectionCount > 1 ? "sélectionnés" : "sélectionné"}
+            </span>
+            <Button variant="text" icon={<DownloadIcon width={18} height={18} />} disabled={zipBusy} onClick={() => void downloadZip(selectedDocuments.map((item) => item.id), selectedFolders.map((folder) => folder.id))}>
+              {zipBusy ? "Préparation…" : "Télécharger (ZIP)"}
+            </Button>
+            <Button variant="text" icon={<DriveFileMoveIcon width={18} height={18} />} disabled={!canMoveSelection} title={canMoveSelection ? undefined : "Vous ne pouvez déplacer que vos propres fichiers (les dossiers : propriétaire et administrateurs)"} onClick={() => setTransfer("move")}>
+              Déplacer
+            </Button>
+            <Button variant="text" icon={<ContentCopyIcon width={18} height={18} />} disabled={!canCopySelection} title={canCopySelection ? undefined : "Copier un dossier est réservé au propriétaire et aux administrateurs"} onClick={() => setTransfer("copy")}>
+              Copier
+            </Button>
+            <Button variant="text" icon={<DeleteIcon width={18} height={18} />} disabled={!canDeleteSelection} title={canDeleteSelection ? undefined : "Vous ne pouvez supprimer que vos propres fichiers (les dossiers : propriétaire et administrateurs)"} onClick={() => setDeletingSelection(true)}>
+              Supprimer
+            </Button>
+            <Button variant="text" className="ml-auto" onClick={() => setSelected(EMPTY_SELECTION)}>
+              Tout désélectionner
+            </Button>
+          </div>
+        ) : null}
         <div className="flex h-14 items-center gap-3 border-b border-line px-4">
           <SearchIcon className="shrink-0 text-ink-2" />
           <input
@@ -592,6 +804,19 @@ function Workspace({
             <caption className="sr-only">Les fichiers de l&apos;organisation</caption>
             <thead>
               <tr>
+                <th scope="col" className={`${TH} w-10 pr-0`}>
+                  <input
+                    type="checkbox"
+                    aria-label="Tout sélectionner sur cette page"
+                    checked={allRowsSelected}
+                    ref={(element) => {
+                      if (element) element.indeterminate = selectionCount > 0 && !allRowsSelected;
+                    }}
+                    disabled={visibleFolders.length + documents.length === 0}
+                    onChange={() => setSelected(allRowsSelected ? EMPTY_SELECTION : new Set([...visibleFolders.map((folder) => `f:${folder.id}`), ...documents.map((item) => `d:${item.id}`)]))}
+                    className={CHECKBOX}
+                  />
+                </th>
                 {sortHeader("name", "Nom", "asc", "w-full")}
                 <th scope="col" className={`${TH} hidden md:table-cell`}>
                   Type
@@ -609,40 +834,78 @@ function Workspace({
             <tbody>
               {status === "loading" ? (
                 <tr className={TR}>
-                  <td colSpan={6} className={`${TD} text-ink-2`}>
+                  <td colSpan={7} className={`${TD} text-ink-2`}>
                     Chargement des fichiers…
                   </td>
                 </tr>
               ) : null}
               {status === "error" ? (
                 <tr className={TR}>
-                  <td colSpan={6} className={TD}>
+                  <td colSpan={7} className={TD}>
                     <p role="alert" className="text-bad">
                       {loadError}
                     </p>
-                    <Button
-                      variant="secondary"
-                      className="mt-3"
-                      onClick={() => {
-                        setStatus("loading");
-                        reload();
-                      }}
-                    >
-                      Réessayer
-                    </Button>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setStatus("loading");
+                          reload();
+                        }}
+                      >
+                        Réessayer
+                      </Button>
+                      {openFolderId ? (
+                        <Button variant="text" onClick={() => goTo(null)}>
+                          Retour à la racine
+                        </Button>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               ) : null}
-              {status === "ready" && documents.length === 0 ? (
+              {status === "ready" && documents.length === 0 && visibleFolders.length === 0 ? (
                 <tr className={TR}>
-                  <td colSpan={6} className={`${TD} py-8 text-center text-ink-2`}>
-                    {params.q || filterCount > 0 ? "Aucun fichier ne correspond à votre recherche ou à vos filtres." : "Aucun fichier pour l’instant. Importez-en un avec le bouton ci-dessus."}
+                  <td colSpan={7} className={`${TD} py-8 text-center text-ink-2`}>
+                    {params.q || filterCount > 0
+                      ? "Aucun fichier ne correspond à votre recherche ou à vos filtres."
+                      : openFolderId
+                        ? "Ce dossier est vide. Glissez-y des fichiers ou utilisez « Importer un fichier »."
+                        : "Aucun fichier pour l’instant. Importez-en un avec le bouton ci-dessus."}
                   </td>
                 </tr>
               ) : null}
               {status === "ready"
+                ? visibleFolders.map((folder) => (
+                    <tr key={folder.id} className={`${TR} h-[53px] ${selected.has(`f:${folder.id}`) ? "bg-brand-soft/50" : ""}`}>
+                      <td className={`${TD} w-10 pr-0`}>
+                        <input type="checkbox" aria-label={`Sélectionner le dossier ${folder.name}`} checked={selected.has(`f:${folder.id}`)} onChange={() => toggleSelected(`f:${folder.id}`)} className={CHECKBOX} />
+                      </td>
+                      <td className={`${TD} max-w-0`}>
+                        <button type="button" onClick={() => goTo(folder.id)} title={`Ouvrir le dossier ${folder.name}`} className="flex max-w-full min-w-0 items-center gap-3 py-1.5 text-left font-medium text-ink hover:text-brand">
+                          <FolderIcon className="shrink-0 text-ink-2" />
+                          <span className="min-w-0 truncate">{folder.name}</span>
+                        </button>
+                        <div className="-ml-3 flex flex-wrap sm:hidden">{folderActions(folder)}</div>
+                      </td>
+                      <td className={`${TD} hidden md:table-cell`}>
+                        <Badge>Dossier</Badge>
+                      </td>
+                      <td className={`${TD} hidden whitespace-nowrap text-ink-2 sm:table-cell`}>—</td>
+                      <td className={`${TD} hidden whitespace-nowrap text-ink-2 lg:table-cell`}>—</td>
+                      <td className={`${TD} hidden whitespace-nowrap sm:table-cell`}>{formatDate(folder.createdAt)}</td>
+                      <td className={`${TD} hidden whitespace-nowrap sm:table-cell`}>
+                        <div className="flex items-center justify-end gap-1">{folderActions(folder)}</div>
+                      </td>
+                    </tr>
+                  ))
+                : null}
+              {status === "ready"
                 ? documents.map((item) => (
-                    <tr key={item.id} className={`${TR} h-[53px]`}>
+                    <tr key={item.id} className={`${TR} h-[53px] ${selected.has(`d:${item.id}`) ? "bg-brand-soft/50" : ""}`}>
+                      <td className={`${TD} w-10 pr-0`}>
+                        <input type="checkbox" aria-label={`Sélectionner ${item.name}`} checked={selected.has(`d:${item.id}`)} onChange={() => toggleSelected(`d:${item.id}`)} className={CHECKBOX} />
+                      </td>
                       <td className={`${TD} max-w-0`}>
                         <div className="flex items-center gap-2">
                           <button type="button" onClick={() => void download(item)} disabled={busyId === item.id} className={`${LINK} min-w-0 py-1.5 text-left disabled:opacity-50`} title={`${item.name} : cliquer pour télécharger`}>
@@ -707,6 +970,44 @@ function Workspace({
       ) : null}
 
       {sharing ? <ShareDialog organizationId={organizationId} item={sharing} members={members} currentUserId={userId} onClose={() => setSharing(null)} /> : null}
+
+      {creatingFolder ? (
+        <NewFolderDialog
+          parentName={!globalMode && openFolderId ? folderName(openFolderId) : null}
+          onClose={() => setCreatingFolder(false)}
+          onCreate={async (name) => {
+            await api(`${base}/folders`, { method: "POST", body: { name, parentId: globalMode ? null : openFolderId } });
+            setCreatingFolder(false);
+            setNotice(`Dossier « ${name} » créé.`);
+            reload();
+          }}
+        />
+      ) : null}
+
+      {renamingFolder ? (
+        <RenameFolderDialog
+          folder={renamingFolder}
+          onClose={() => setRenamingFolder(null)}
+          onRename={async (name) => {
+            await api(`${base}/folders/${renamingFolder.id}`, { method: "PATCH", body: { name } });
+            setRenamingFolder(null);
+            setNotice(`Dossier renommé en « ${name} ».`);
+            reload();
+          }}
+        />
+      ) : null}
+
+      {transfer ? <TransferDialog mode={transfer} folders={folders} blocked={withDescendants(folders, selectedFolders.map((folder) => folder.id))} count={selectionCount} onClose={() => setTransfer(null)} onConfirm={(target) => runTransfer(transfer, target)} /> : null}
+
+      {deletingSelection ? (
+        <DeleteSelectionDialog
+          documents={selectedDocuments.length}
+          folders={selectedFolders.length}
+          bytes={selectedDocuments.reduce((sum, item) => sum + item.sizeBytes, 0)}
+          onClose={() => setDeletingSelection(false)}
+          onDelete={runDelete}
+        />
+      ) : null}
     </div>
   );
 }

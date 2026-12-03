@@ -12,6 +12,7 @@ import { abandonUpload } from "./document.service";
  *  1. Les envois abandonnés : une demande d'envoi dont la réservation a expiré sans finalisation devient un échec, sa place est rendue
  *     et son document est marqué supprimé.
  *  2. L'effacement physique : un document supprimé (ou un envoi échoué) dont le délai de conservation est passé est effacé de S3.
+ *  3. Les billets de téléchargement groupé (ZIP) périmés sont supprimés.
  *
  * Aucun des deux ne touche à un document disponible. L'effacement S3 recalcule la clé depuis l'organisation et le document et refuse
  * toute clé qui ne correspond pas : il ne supprime jamais « ce que dit la base » sans cette vérification.
@@ -65,8 +66,15 @@ export async function purgeDeletedDocuments(now = new Date()): Promise<{ purged:
   return { purged, failed };
 }
 
-export async function runDocumentMaintenance(now = new Date()): Promise<{ expiredUploads: number; purged: number; failed: number }> {
+/** Supprime les billets de téléchargement groupé périmés depuis plus d'une heure (ils ne valent que deux minutes). */
+export async function purgeDownloadTickets(now = new Date()): Promise<number> {
+  const result = await getDb().downloadTicket.deleteMany({ where: { expiresAt: { lt: new Date(now.getTime() - 3_600_000) } } });
+  return result.count;
+}
+
+export async function runDocumentMaintenance(now = new Date()): Promise<{ expiredUploads: number; purged: number; failed: number; tickets: number }> {
   const expiredUploads = await expireStaleUploads(now);
   const { purged, failed } = await purgeDeletedDocuments(now);
-  return { expiredUploads, purged, failed };
+  const tickets = await purgeDownloadTickets(now);
+  return { expiredUploads, purged, failed, tickets };
 }

@@ -36,6 +36,10 @@ export interface ObjectStorage {
   head(key: string): Promise<StoredObject | null>;
   /** Supprime l'objet. Sans effet (et sans erreur) s'il n'existe pas. */
   delete(key: string): Promise<void>;
+  /** Lit l'objet en flux (archives ZIP) : le serveur ne le garde jamais en entier en mémoire. Lève 503 si l'objet est illisible ou absent. */
+  getStream(key: string): Promise<ReadableStream<Uint8Array>>;
+  /** Copie l'objet vers une autre clé du même bucket, côté S3 (rien ne transite par le serveur). Lève 503 en cas d'échec. */
+  copy(sourceKey: string, destinationKey: string): Promise<void>;
 }
 
 const scope = globalThis as unknown as { __docdocStorage?: ObjectStorage; __docdocStorageOverride?: ObjectStorage };

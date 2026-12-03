@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatBytes, planLabel } from "@/lib/api";
 import { hasSeenOnboarding } from "@/lib/onboarding";
 
-import { CloseIcon, CreditCardIcon, FolderSharedIcon, GroupIcon, HelpIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, SecurityIcon } from "./icons";
+import { CloseIcon, CreditCardIcon, FolderSharedIcon, GroupIcon, HelpIcon, HistoryIcon, HomeIcon, LogoutIcon, MenuIcon, PersonIcon, SecurityIcon } from "./icons";
 import { LogoMark } from "./logo";
 import { NotificationBell } from "./notification-bell";
 import { Onboarding } from "./onboarding";
@@ -22,6 +22,9 @@ const NAV = [
   { href: "/subscription", label: "Abonnement", Icon: CreditCardIcon },
   { href: "/profile", label: "Profil", Icon: PersonIcon },
 ] as const;
+
+/** « Historique » : seulement pour le propriétaire et les administrateurs de l'organisation (permission activity.read, contrôlée par le serveur). */
+const HISTORY_ITEM = { href: "/history", label: "Historique", Icon: HistoryIcon } as const;
 
 /** L'entrée réservée au SUPER_ADMIN de la plateforme : les autres ne la voient pas (et le serveur refuserait de toute façon). */
 const ADMIN_ITEM = { href: "/admin", label: "Administration", Icon: SecurityIcon } as const;
@@ -59,7 +62,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [userId, hasOrganization, inAdmin]);
 
-  const items = user?.platformRole === "SUPER_ADMIN" ? [...NAV, ADMIN_ITEM] : NAV;
+  const canSeeHistory = session.status === "ready" && (session.organization?.role === "OWNER" || session.organization?.role === "ADMIN");
+  const base = canSeeHistory ? [...NAV.slice(0, 3), HISTORY_ITEM, ...NAV.slice(3)] : [...NAV];
+  const items = user?.platformRole === "SUPER_ADMIN" ? [...base, ADMIN_ITEM] : base;
   const title = items.find((item) => isCurrent(pathname, item.href))?.label ?? "DocDoc";
   const percent = usage && usage.storage.limitBytes > 0 ? Math.min(100, Math.round((usage.storage.usedBytes / usage.storage.limitBytes) * 100)) : 0;
 

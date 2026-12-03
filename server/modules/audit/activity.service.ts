@@ -37,6 +37,8 @@ export type ActivityAction =
   | "document.downloaded"
   | "document.renamed"
   | "document.moved"
+  | "document.copied"
+  | "document.zip_downloaded"
   | "document.deleted"
   | "document.archived"
   | "document.restored"
@@ -46,6 +48,7 @@ export type ActivityAction =
   | "folder.created"
   | "folder.renamed"
   | "folder.moved"
+  | "folder.copied"
   | "folder.deleted";
 
 /** Les événements dont on garde l'adresse IP. */
@@ -84,6 +87,22 @@ export interface ActivityEntry {
   resourceId?: string;
   ip?: string | null;
   metadata?: Record<string, MetadataValue>;
+}
+
+/** Plusieurs lignes d'historique en une seule instruction (opérations groupées : des centaines de fichiers à la fois). */
+export async function recordActivities(db: Db | Tx, entries: ActivityEntry[]): Promise<void> {
+  if (entries.length === 0) return;
+  await db.activityLog.createMany({
+    data: entries.map((entry) => ({
+      action: entry.action,
+      organizationId: entry.organizationId ?? null,
+      actorUserId: entry.actorUserId ?? null,
+      resourceType: entry.resourceType ?? null,
+      resourceId: entry.resourceId ?? null,
+      ipAddress: SECURITY_ACTIONS.has(entry.action) ? (entry.ip ?? null) : null,
+      metadata: safeMetadata(entry.metadata),
+    })),
+  });
 }
 
 export async function recordActivity(db: Db | Tx, entry: ActivityEntry): Promise<void> {

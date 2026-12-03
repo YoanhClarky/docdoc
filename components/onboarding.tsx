@@ -161,7 +161,7 @@ export function Onboarding({ onClose }: Readonly<{ onClose: () => void }>) {
       art: <ArtUpload />,
       body: (
         <p>
-          Glissez-déposez vos fichiers sur le tableau de bord, ou utilisez « Importer un fichier » : jusqu&apos;à 5 Go par fichier, avec une barre de progression pour chaque envoi. Téléchargez, renommez ou supprimez en un clic : la place d&apos;un fichier supprimé est libérée tout de suite.
+          Glissez-déposez vos fichiers sur le tableau de bord, ou utilisez « Importer un fichier » : jusqu&apos;à 5 Go par fichier, avec une barre de progression pour chaque envoi. Rangez-les dans des dossiers, cochez plusieurs éléments pour les déplacer, les copier, les supprimer ou les télécharger d&apos;un coup en ZIP : la place d&apos;un fichier supprimé est libérée tout de suite.
         </p>
       ),
     },

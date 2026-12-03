@@ -184,6 +184,26 @@ export interface PageMeta {
   totalPages: number;
 }
 
+/** Un dossier : un nom et un parent (null : la racine). L'arborescence se reconstruit avec `parentId`. */
+export interface FolderItem {
+  id: string;
+  name: string;
+  parentId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Une ligne de l'historique des opérations de l'organisation. */
+export interface ActivityItem {
+  id: string;
+  action: string;
+  actor: { id: string; name: string } | null;
+  resourceType: string | null;
+  resourceId: string | null;
+  metadata: Record<string, string | number | boolean | null> | null;
+  createdAt: string;
+}
+
 export interface MemberItem {
   id: string;
   userId: string;

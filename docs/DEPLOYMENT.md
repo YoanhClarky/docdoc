@@ -97,6 +97,8 @@ Un seul bucket pour toutes les organisations (`AWS_S3_BUCKET`, `AWS_REGION`). R�
 }
 ```
 
+La **copie** de fichiers et l'**archive ZIP** n'ont besoin d'aucun droit de plus : la copie se fait chez S3 (`GetObject` sur la source, `PutObject` sur la destination, toutes deux sous `tenants/`), et l'archive lit les objets avec `GetObject`, côté serveur. Les billets de téléchargement groupé périmés sont supprimés par `npm run maintenance:purge`.
+
 `s3:ListBucket` n'est pas là pour lister : sans lui, S3 répond **403** (et non 404) à un HeadObject sur un objet absent, et DocDoc prendrait un envoi pas encore terminé pour une panne. Ne mettez pas de condition `s3:prefix` dessus : elle ne s'applique pas à HeadObject et le ferait refuser.
 
 **CORS du bucket**, indispensable parce que le navigateur envoie et télécharge directement (remplacez l'origine par celle de `APP_URL` ; en développement, ajoutez `"http://localhost:3000"` à `AllowedOrigins`) :
@@ -176,8 +178,11 @@ Sauvegardez la base (`pg_dump`) chaque jour, et testez la restauration. `AUTH_SE
 | `documents-list.test.ts` | liste : pages et total, tri (accents, nombres), filtres par type, auteur et période, isolation |
 | `shares.test.ts` | documents privés par défaut, partage avec un ou plusieurs membres, notifications dans l'application, « Partagés avec moi », retrait, isolation |
 | `folders.test.ts` | dossiers : noms uniques, profondeur, déplacement, droits, isolation |
-| `storage-s3.test.ts` | la vraie implémentation S3 contre un faux serveur qui vérifie les signatures (taille, type, clé, expiration) |
+| `storage-s3.test.ts` | la vraie implémentation S3 contre un faux serveur : adresses signées (taille, type, clé, expiration), lecture en flux et copie signées par le kit |
 | `http-framework.test.ts` | erreurs, limites, corps, journal |
 | `admin-audit.test.ts` | SUPER_ADMIN, journal d'audit immuable, nettoyage |
+| `items.test.ts` | déplacer, copier, supprimer et télécharger en ZIP une sélection : tout ou rien, droits par élément, visibilité, isolation entre organisations, quota réservé d'un coup, annulation si S3 échoue, archive vérifiée (contenu, chemins assainis, billet à usage unique, plafonds), copie de 300 fichiers |
+| `activity.test.ts` | l'historique des opérations : droits, catégories, personne, pagination, isolation, aucune clé S3 |
+| `db-time.test.ts` | les heures écrites par l'application et par la base sont les mêmes, quel que soit le fuseau du serveur PostgreSQL (connexions en UTC) |
 | `subscription-view.test.ts` | ce que voit l'organisation de son abonnement : résumé (état, date de fin, avertissement à 7 jours) pour tous les membres, historique filtré (sans motif ni nom) pour le propriétaire et les administrateurs, forfait par défaut d'un mois qui expire |
 | `admin-subscriptions.test.ts` | administration des abonnements : accès réservé (403 et double authentification), liste, détail, offre (Enterprise sur mesure), statut, lots, archive, organisations suspendues, comptes, journal d'audit, aucun nom de document exposé |

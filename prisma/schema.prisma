@@ -105,6 +105,7 @@ model User {
   sharesReceived       DocumentShare[]       @relation("ShareRecipient")
   sharesSent           DocumentShare[]       @relation("ShareSender")
   notifications        Notification[]
+  downloadTickets      DownloadTicket[]
 }
 
 model Session {
@@ -214,6 +215,7 @@ model Organization {
   documentUploads     DocumentUpload[]
   documentShares      DocumentShare[]
   notifications       Notification[]
+  downloadTickets     DownloadTicket[]
   storageUsage        StorageUsage?
   activities          ActivityLog[]
   sessions            Session[]
@@ -631,4 +633,23 @@ model AdminAuditLog {
 
   @@index([adminUserId, createdAt(sort: Desc)])
   @@index([createdAt(sort: Desc)])
+}
+
+/// Un billet de téléchargement groupé (ZIP). Le navigateur ne peut pas recevoir un gros fichier par une requête JSON : il demande un billet
+/// (POST, avec la sélection), puis ouvre l'adresse du billet (GET) que le navigateur télécharge nativement, en flux. Le billet est lié à la
+/// personne ET à l'organisation, à usage unique et valable deux minutes ; la visibilité des fichiers est revérifiée au moment du flux.
+model DownloadTicket {
+  id             String    @id @default(uuid(4)) @db.Uuid
+  organizationId String    @db.Uuid
+  userId         String    @db.Uuid
+  documentIds    String[]  @db.Uuid
+  folderIds      String[]  @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt      DateTime  @db.Timestamptz(3)
+  usedAt         DateTime? @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
 }
